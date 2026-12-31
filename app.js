@@ -222,7 +222,7 @@ async function deleteSelectedText(){
  try{
   await clean(s);
   const p=cur();p.undo.push(before);if(p.undo.length>40)p.undo.shift();p.redo=[];hist();
-  s.deleted=true;msg('Purana text delete ho gaya. Selection box wahi hai. Ab naya text likhein aur Apply New Text dabayein.');
+  s.deleted=true;redraw();msg('Purana text delete ho gaya. Selection box wahi hai. Ab naya text likhein aur Apply New Text dabayein.');
  }catch(e){msg('Delete nahi hua: '+(e.message||e)+'. Original image unchanged hai.')}
  finally{b.disabled=false}
 }
