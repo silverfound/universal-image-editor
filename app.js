@@ -33,15 +33,15 @@ async function estimateFont(w,l){
  for(let i=0;i<ww*hh;i++)if(lum(actual,i*4)<cut){target[i]=1;targetN++}
  if(targetN<4)return;
  const sample=document.createElement('canvas');sample.width=ww;sample.height=hh;const ctx=sample.getContext('2d'),scores=[];
- for(const family of candidates){
+ for(const family of candidates)for(const weight of ['400','700'])for(const style of ['normal','italic']){
   try{
-   await document.fonts.load(Math.max(8,hh*.82)+'px "'+family+'"');
+   await document.fonts.load(style+' '+weight+' '+Math.max(8,hh*.82)+'px "'+family+'"');
    ctx.clearRect(0,0,ww,hh);ctx.fillStyle='#fff';ctx.fillRect(0,0,ww,hh);ctx.fillStyle='#000';
-   ctx.font='400 '+Math.max(6,hh*.82)+'px "'+family+'"';ctx.textBaseline='middle';ctx.direction=rtl.test(txt)?'rtl':'ltr';ctx.textAlign='center';
+   ctx.font=style+' '+weight+' '+Math.max(6,hh*.82)+'px "'+family+'"';ctx.textBaseline='middle';ctx.direction=rtl.test(txt)?'rtl':'ltr';ctx.textAlign='center';
    ctx.fillText(txt,ww/2,hh/2,ww*1.35);
    const d=ctx.getImageData(0,0,ww,hh).data;let inter=0,n=0;
    for(let i=0;i<ww*hh;i++){const ink=lum(d,i*4)<170;if(ink){n++;if(target[i])inter++}}
-   const score=2*inter/Math.max(1,targetN+n);scores.push({family,score});
+   const score=2*inter/Math.max(1,targetN+n);scores.push({family,weight,style,score});
   }catch(_){}
  }
  scores.sort((a,b)=>b.score-a.score);
@@ -49,8 +49,10 @@ async function estimateFont(w,l){
  if(scores.length){
   fillFonts(l);$('fontFamily').innerHTML='';
   scores.forEach((v,i)=>{const o=document.createElement('option');o.value=v.family;o.textContent=(i===0?'Best visual match: ':'Candidate: ')+v.family;$('fontFamily').append(o)});
-  $('fontFamily').value=scores[0].family;
+  $('fontFamily').value=scores[0].family;$('fontWeight').value=scores[0].weight;$('fontStyle').value=scores[0].style;
   $('detectedFont').textContent=scores[0].family+' (visual match '+Math.round(scores[0].score*100)+'%)';
+  $('detectedWeight').textContent=(scores[0].weight==='700'?'Bold':'Regular')+' (visual estimate)';
+  $('detectedStyle').textContent=(scores[0].style==='italic'?'Italic':'Normal')+' (visual estimate)';
  }
 }
 function props(w){const t=w.text||'',l=lang(t);fillFonts(l);$('textLanguage').value=l;$('fontFamily').value=fonts[l][0];$('selectedText').value=t;$('borderWidth').value='0';$('borderColor').value='#111111';$('fontSize').value=Math.max(8,Math.round(w.h*.8));$('textColor').value=ink(w);$('textDirection').value=rtl.test(t)?'rtl':'ltr';$('textAlign').value=w.anchor||'auto';$('detectedFont').textContent='Matching available fonts…';$('detectedFontName').textContent='Image pixels only — no embedded font ID';$('detectedWeight').textContent='Visual estimate pending';$('detectedStyle').textContent='Visual estimate pending';$('detectedSize').textContent=$('fontSize').value+' px (estimated)';$('detectedFontData').textContent='Raster image has no original font metadata';$('detectedColor').textContent=$('textColor').value;$('detectedDirection').textContent=$('textDirection').value.toUpperCase();$('properties').hidden=false;estimateFont(w,l).catch(()=>{$('detectedFont').textContent='No reliable visual match; choose a font manually'})}
@@ -145,8 +147,11 @@ boxControls.addEventListener('click',e=>{
    if(area>best){best=area;hit=word;hitIndex=i;}
   });
   const text=hit?.text||'',direction=rtl.test(text)?'rtl':'ltr';
-  const anchor=direction==='rtl'&&x+w/2>cur().c.width/2?'right':'left';
-  S.sel={x,y,w,h,text,i:hitIndex,manual:true,sourceDir:direction,anchor};
+  // If OCR found a word/line, use its tight pixel bounds for cleanup and font matching.
+  // Keep the user's drawn box only as the manual fallback.
+  const sx=hit?hit.x:x,sy=hit?hit.y:y,sw=hit?hit.w:w,sh=hit?hit.h:h;
+  const anchor=direction==='rtl'&&sx+sw/2>cur().c.width/2?'right':'left';
+  S.sel={x:sx,y:sy,w:sw,h:sh,text,i:hitIndex,manual:true,sourceDir:direction,anchor};
   props(S.sel);renderBoxes();setBoxMode(false);boxRect=null;drawSelectionBox();msg(hit?'Text region selected. Replacement aur properties edit karein.':'Box selected. OCR text na mile to replacement text khud type karein.');
  }
 });
