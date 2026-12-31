@@ -57,7 +57,7 @@ async function estimateFont(w,l){
 }
 function props(w){const t=w.text||'',l=lang(t);fillFonts(l);$('textLanguage').value=l;$('fontFamily').value=fonts[l][0];$('selectedText').value=t;$('borderWidth').value='0';$('borderColor').value='#111111';$('fontSize').value=Math.max(8,Math.round(w.h*.8));$('textColor').value=ink(w);$('textDirection').value=rtl.test(t)?'rtl':'ltr';$('textAlign').value=w.anchor||'auto';$('detectedFont').textContent='Matching available fonts…';$('detectedFontName').textContent='Image pixels only — no embedded font ID';$('detectedWeight').textContent='Visual estimate pending';$('detectedStyle').textContent='Visual estimate pending';$('detectedSize').textContent=$('fontSize').value+' px (estimated)';$('detectedFontData').textContent='Raster image has no original font metadata';$('detectedColor').textContent=$('textColor').value;$('detectedDirection').textContent=$('textDirection').value.toUpperCase();$('properties').hidden=false;estimateFont(w,l).catch(()=>{$('detectedFont').textContent='No reliable visual match; choose a font manually'})}
 $('textLanguage').addEventListener('change',e=>{fillFonts(e.target.value);});
-function chooseWord(i){const w=cur().words[i];S.sel={...w,i,manual:false,sourceDir:rtl.test(w.text)?'rtl':'ltr',anchor:(rtl.test(w.text)&&w.x+w.w/2>cur().c.width/2)?'right':'left'};props(w);renderBoxes();msg('Selected OCR text region. Change the text and properties, then apply replacement.')}
+function chooseWord(i){const w=cur().words[i],pad=4,x=Math.max(0,w.x-pad),y=Math.max(0,w.y-pad),right=Math.min(cur().c.width,w.x+w.w+pad),bottom=Math.min(cur().c.height,w.y+w.h+pad);S.sel={...w,x,y,w:right-x,h:bottom-y,i,manual:false,sourceDir:rtl.test(w.text)?'rtl':'ltr',anchor:(rtl.test(w.text)&&w.x+w.w/2>cur().c.width/2)?'right':'left'};props(w);renderBoxes();msg('Selected OCR text region. Change the text and properties, then apply replacement.')}
 async function ocr(){if(!cur())return;const btn=$('scan');btn.disabled=true;msg('OCR engine load ho raha hai…');try{if(!window.Tesseract)await script('https://cdn.jsdelivr.net/npm/tesseract.js@5/dist/tesseract.min.js');if(!window.Tesseract||typeof Tesseract.recognize!=='function')throw new Error('Tesseract library load hui lekin recognize function nahi mila');const r=await Tesseract.recognize(cur().c,'eng+ara+urd',{logger:m=>{if(m.status)msg('OCR: '+m.status+(m.progress?' '+Math.round(m.progress*100)+'%':''))}});const raw=(r.data.words||[]).filter(w=>w.text&&w.text.trim()&&(w.confidence==null||w.confidence>20)&&w.bbox);
 const rows=[];
 for(const w of raw){
@@ -149,7 +149,7 @@ boxControls.addEventListener('click',e=>{
   const text=hit?.text||'',direction=rtl.test(text)?'rtl':'ltr';
   // If OCR found a word/line, use its tight pixel bounds for cleanup and font matching.
   // Keep the user's drawn box only as the manual fallback.
-  const sx=hit?hit.x:x,sy=hit?hit.y:y,sw=hit?hit.w:w,sh=hit?hit.h:h;
+  const pad=hit?4:0,sx=hit?Math.max(0,hit.x-pad):x,sy=hit?Math.max(0,hit.y-pad):y,sw=hit?Math.min(cur().c.width-sx,hit.w+pad*2):w,sh=hit?Math.min(cur().c.height-sy,hit.h+pad*2):h;
   const anchor=direction==='rtl'&&sx+sw/2>cur().c.width/2?'right':'left';
   S.sel={x:sx,y:sy,w:sw,h:sh,text,i:hitIndex,manual:true,sourceDir:direction,anchor};
   props(S.sel);renderBoxes();setBoxMode(false);boxRect=null;drawSelectionBox();msg(hit?'Text region selected. Replacement aur properties edit karein.':'Box selected. OCR text na mile to replacement text khud type karein.');
@@ -193,11 +193,11 @@ async function clean(r){
  // Work only inside the selected text crop. Never treat the whole rectangle as paint.
  const crop=document.createElement("canvas");crop.width=w;crop.height=h;
  crop.getContext("2d").drawImage(p.c,x,y,w,h,0,0,w,h);
- const C=window.cv;let gray=null,binary=null,labels=null,stats=null,centroids=null;
+ const C=window.cv;let rgba=null,gray=null,binary=null,labels=null,stats=null,centroids=null;
  const maskCanvas=document.createElement("canvas");maskCanvas.width=p.c.width;maskCanvas.height=p.c.height;
  const mc=maskCanvas.getContext("2d"),mi=mc.createImageData(w,h);
  try{
-  const rgba=C.imread(crop);gray=new C.Mat();binary=new C.Mat();labels=new C.Mat();stats=new C.Mat();centroids=new C.Mat();
+  rgba=C.imread(crop);gray=new C.Mat();binary=new C.Mat();labels=new C.Mat();stats=new C.Mat();centroids=new C.Mat();
   C.cvtColor(rgba,gray,C.COLOR_RGBA2GRAY);
   // Sample the crop perimeter; a local threshold follows the paper/card tone.
   const edge=[];for(let yy=0;yy<h;yy++)for(let xx=0;xx<w;xx++)if(xx<2||yy<2||xx>=w-2||yy>=h-2)edge.push(gray.ucharPtr(yy,xx)[0]);
@@ -236,7 +236,7 @@ async function clean(r){
    C.cvtColor(dstRGB,dstRGBA,C.COLOR_RGB2RGBA);C.imshow(p.c,dstRGBA);
   }finally{[srcRGBA,srcRGB,maskRGBA,maskGray,maskBinary,dstRGB,dstRGBA].forEach(v=>{try{if(v)v.delete()}catch(_){}})}
  }catch(e){throw new Error((e.message||e)+" Original image left unchanged.");}
- finally{[gray,binary,labels,stats,centroids].forEach(v=>{try{if(v)v.delete()}catch(_){}})}
+ finally{[rgba,gray,binary,labels,stats,centroids].forEach(v=>{try{if(v)v.delete()}catch(_){}})}
 }
 async function apply(){const s=S.sel,t=$('selectedText').value;if(!s||!t.trim()){msg('Select a text area and enter replacement text.');return}save();try{await clean(s)}catch(e){msg('Safe cleanup stopped: '+(e.message||e)+'. Original background has been left unchanged.');return}const outputText=mapDigits(t,$('numberStyle').value),p=cur(),dir=$('textDirection').value,size=+$('fontSize').value||s.h*.8,font=$('fontFamily').value||'Arial',align=$('textAlign').value==='auto'?(s.anchor||'left'):$('textAlign').value,x=align==='right'?s.x+s.w:align==='center'?s.x+s.w/2:s.x;p.ctx.save();p.ctx.font=$('fontStyle').value+' '+$('fontWeight').value+' '+size+'px "'+font+'"';p.ctx.fillStyle=$('textColor').value;p.ctx.direction=dir;p.ctx.textAlign=align;p.ctx.textBaseline='middle';if(+$('borderWidth').value>0){p.ctx.lineWidth=+$('borderWidth').value;p.ctx.strokeStyle=$('borderColor').value;p.ctx.strokeText(outputText,x,s.y+s.h/2,Math.max(s.w*3,20))}p.ctx.fillText(outputText,x,s.y+s.h/2,Math.max(s.w*3,20));p.ctx.restore();p.words=p.words.filter((w,i)=>i!==s.i);S.sel=null;$('properties').hidden=true;redraw();hist();msg('Replacement applied. Original field anchor and image dimensions preserved.')}
 function exportImage(type){const p=cur(),a=document.createElement('a');a.download=p.name.replace(/\.[^.]+$/,'')+'-edited.'+(type==='image/jpeg'?'jpg':'png');a.href=p.c.toDataURL(type,.95);a.click()}
