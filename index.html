@@ -106,7 +106,7 @@ button,input{font:inherit}button{border:1px solid var(--line);background:#1a2940
   function applySelected(remove=false){
     const p=current(),w=p?.ocr?.[state.selected];if(!w)return;
     state.undo.push(JSON.stringify(p.edits));const text=remove?'':$('selectedText').value.trim();
-    const dir=$('textDirection').value==='auto'?(/[\\u0600-\\u06ff\\u0750-\\u077f]/.test(text)?'rtl':'ltr'):$('textDirection').value;
+    const dir=$('textDirection').value==='auto'?(/[\u0600-\u06ff\u0750-\u077f]/.test(text)?'rtl':'ltr'):$('textDirection').value;
     p.edits.push({x:w.x,y:w.y,w:Math.max(w.w,12),h:Math.max(w.h,12),text,bg:sampledBackground(w),color:'#111111',size:Number($('textSize').value)||w.h, direction:dir});
     p.ocr.splice(state.selected,1);state.selected=null;draw();overlayOCR();$('selectedText').value='';$('selectedText').disabled=true;$('applyTextBtn').disabled=true;$('deleteTextBtn').disabled=true;$('undoEditBtn').disabled=false;$('ocrStatus').textContent=remove?'Selected region removed.':'Replacement applied. Review the result before export.';
   }
