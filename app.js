@@ -22,7 +22,35 @@ function fillFonts(l){$('fontFamily').innerHTML='';(fonts[l]||fonts.en).forEach(
 function ink(r){try{const p=cur(),x=Math.max(0,Math.floor(r.x)),y=Math.max(0,Math.floor(r.y)),w=Math.max(1,Math.min(p.c.width-x,Math.floor(r.w))),h=Math.max(1,Math.min(p.c.height-y,Math.floor(r.h))),d=p.ctx.getImageData(x,y,w,h).data,m=new Map();for(let i=0;i<d.length;i+=4){const R=d[i],G=d[i+1],B=d[i+2];if(R>242&&G>242&&B>242)continue;const k=[Math.round(R/8)*8,Math.round(G/8)*8,Math.round(B/8)*8].join(',');m.set(k,(m.get(k)||0)+1)}let best='17,17,17',n=0;for(const [k,v] of m)if(v>n){best=k;n=v}return '#'+best.split(',').map(v=>Math.min(255,+v).toString(16).padStart(2,'0')).join('')}catch(e){return '#111111'}}
 function props(w){const t=w.text||'',l=lang(t);fillFonts(l);$('fontFamily').value=fonts[l][0];$('selectedText').value=t;$('borderWidth').value='0';$('borderColor').value='#111111';$('fontSize').value=Math.max(8,Math.round(w.h*.8));$('textColor').value=ink(w);$('textDirection').value=rtl.test(t)?'rtl':'ltr';$('textAlign').value=w.anchor||'auto';$('detectedFont').textContent='Estimated: '+fonts[l][0];$('detectedSize').textContent=$('fontSize').value+' px (estimated)';$('detectedColor').textContent=$('textColor').value;$('detectedDirection').textContent=$('textDirection').value.toUpperCase();$('properties').hidden=false}
 function chooseWord(i){const w=cur().words[i];S.sel={...w,i,manual:false,sourceDir:rtl.test(w.text)?'rtl':'ltr',anchor:(rtl.test(w.text)&&w.x+w.w/2>cur().c.width/2)?'right':'left'};props(w);renderBoxes();msg('Selected OCR text region. Change the text and properties, then apply replacement.')}
-async function ocr(){if(!cur())return;const btn=$('scan');btn.disabled=true;msg('OCR engine load ho raha hai…');try{if(!window.Tesseract)await script('https://cdn.jsdelivr.net/npm/tesseract.js@5/dist/tesseract.min.js');if(!window.Tesseract||typeof Tesseract.recognize!=='function')throw new Error('Tesseract library load hui lekin recognize function nahi mila');const r=await Tesseract.recognize(cur().c,'eng+ara+urd',{logger:m=>{if(m.status)msg('OCR: '+m.status+(m.progress?' '+Math.round(m.progress*100)+'%':''))}});const lines=r.data.lines&&r.data.lines.length?r.data.lines:r.data.words||[];cur().words=lines.filter(w=>w.text&&w.text.trim()&&(w.confidence==null||w.confidence>20)&&w.bbox).map(w=>({text:w.text.trim(),x:w.bbox.x0,y:w.bbox.y0,w:w.bbox.x1-w.bbox.x0,h:w.bbox.y1-w.bbox.y0}));S.sel=null;renderBoxes();msg(cur().words.length?'OCR ne '+cur().words.length+' text regions detect kiye. Blue box par tap karein.':'OCR chala, lekin text nahi mila. Manual Box se khud select karein.')}catch(e){msg('OCR error: '+(e.message||e)+'. Internet connection ya language data check karein.')}finally{btn.disabled=false}}
+async function ocr(){if(!cur())return;const btn=$('scan');btn.disabled=true;msg('OCR engine load ho raha hai…');try{if(!window.Tesseract)await script('https://cdn.jsdelivr.net/npm/tesseract.js@5/dist/tesseract.min.js');if(!window.Tesseract||typeof Tesseract.recognize!=='function')throw new Error('Tesseract library load hui lekin recognize function nahi mila');const r=await Tesseract.recognize(cur().c,'eng+ara+urd',{logger:m=>{if(m.status)msg('OCR: '+m.status+(m.progress?' '+Math.round(m.progress*100)+'%':''))}});const raw=(r.data.words||[]).filter(w=>w.text&&w.text.trim()&&(w.confidence==null||w.confidence>20)&&w.bbox);
+const rows=[];
+for(const w of raw){
+ const b=w.bbox,cy=(b.y0+b.y1)/2,h=Math.max(1,b.y1-b.y0);
+ let row=rows.find(q=>Math.abs(q.cy-cy)<=Math.max(q.h,h)*.55);
+ if(!row){row={cy,h,items:[]};rows.push(row)}
+ row.items.push(w);row.cy=row.items.reduce((s,v)=>s+(v.bbox.y0+v.bbox.y1)/2,0)/row.items.length;row.h=Math.max(row.h,h);
+}
+const regions=[];
+for(const row of rows){
+ const items=row.items.slice().sort((a,b)=>a.bbox.x0-b.bbox.x0);
+ let group=[];
+ const flush=()=>{if(!group.length)return;
+  const boxes=group.map(v=>v.bbox),x=Math.min(...boxes.map(b=>b.x0)),y=Math.min(...boxes.map(b=>b.y0)),right=Math.max(...boxes.map(b=>b.x1)),bottom=Math.max(...boxes.map(b=>b.y1));
+  const ordered=group.slice().sort((a,b)=>a.bbox.x0-b.bbox.x0);
+  const text=ordered.map(v=>v.text.trim()).join(' ');
+  regions.push({text,x,y,w:right-x,h:bottom-y});
+  group=[];
+ };
+ for(const item of items){
+  if(group.length){
+   const prev=group[group.length-1],gap=item.bbox.x0-prev.bbox.x1,limit=Math.max(9,Math.min(item.bbox.y1-item.bbox.y0,prev.bbox.y1-prev.bbox.y0)*.55);
+   if(gap>limit)flush();
+  }
+  group.push(item);
+ }
+ flush();
+}
+cur().words=regions;S.sel=null;renderBoxes();msg(cur().words.length?'OCR ne '+cur().words.length+' text regions detect kiye. Blue box par tap karein.':'OCR chala, lekin text nahi mila. Manual Box se khud select karein.')}catch(e){msg('OCR error: '+(e.message||e)+'. Internet connection ya language data check karein.')}finally{btn.disabled=false}}
 function script(src){return new Promise((ok,no)=>{const s=document.createElement('script');s.src=src;s.onload=ok;s.onerror=no;document.head.append(s)})}
 function point(e){const r=cv.getBoundingClientRect();return{x:(e.clientX-r.left)/S.z,y:(e.clientY-r.top)/S.z}}
 function mode(m){S.mode=m;cv.style.touchAction=m==='select'?'pan-x pan-y':'none';$('manual').classList.toggle('active',m==='manual');$('replaceObject').classList.toggle('active',m==='object');$('cropPage').classList.toggle('active',m==='crop');msg(m==='manual'?'Drag a box around text missed by OCR.':m==='object'?'Drag a box around the QR, barcode or photo.':m==='crop'?'Drag a rectangle to crop the current page.':'Select detected text regions.')}
