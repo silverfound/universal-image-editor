@@ -221,12 +221,27 @@ async function deleteSelectedText(){
  const b=$('deleteText');b.disabled=true;msg('Card Studio ke Clean Delete method se sirf selected text pixels remove ho rahe hain…');
  try{
   await clean(s);
-  const p=cur();p.undo.push(before);if(p.undo.length>40)p.undo.shift();p.redo=[];hist();
+  const p=cur();p.ctx=p.c.getContext('2d',{willReadFrequently:true});p.undo.push(before);if(p.undo.length>40)p.undo.shift();p.redo=[];hist();
   s.deleted=true;redraw();msg('Purana text delete ho gaya. Selection box wahi hai. Ab naya text likhein aur Apply New Text dabayein.');
  }catch(e){msg('Delete nahi hua: '+(e.message||e)+'. Original image unchanged hai.')}
  finally{b.disabled=false}
 }
-async function apply(){const s=S.sel,t=$('selectedText').value;if(!s||!t.trim()){msg('Select a text area and enter replacement text.');return}if(!s.deleted){msg('Pehle Delete Text dabayein. Purana text remove hone ke baad naya text Apply karein.');return}save();const outputText=mapDigits(t,$('numberStyle').value),p=cur(),dir=$('textDirection').value,size=+$('fontSize').value||s.h*.8,font=$('fontFamily').value||'Arial',align=$('textAlign').value==='auto'?(s.anchor||'left'):$('textAlign').value,x=align==='right'?s.x+s.w:align==='center'?s.x+s.w/2:s.x;p.ctx.save();p.ctx.font=$('fontStyle').value+' '+$('fontWeight').value+' '+size+'px "'+font+'"';p.ctx.fillStyle=$('textColor').value;p.ctx.direction=dir;p.ctx.textAlign=align;p.ctx.textBaseline='middle';if(+$('borderWidth').value>0){p.ctx.lineWidth=+$('borderWidth').value;p.ctx.strokeStyle=$('borderColor').value;p.ctx.strokeText(outputText,x,s.y+s.h/2,Math.max(s.w*3,20))}p.ctx.fillText(outputText,x,s.y+s.h/2,Math.max(s.w*3,20));p.ctx.restore();p.words=p.words.filter((w,i)=>i!==s.i);S.sel=null;$('properties').hidden=true;redraw();hist();msg('Replacement applied. Original field anchor and image dimensions preserved.')}
+async function apply(){
+ const s=S.sel,t=$('selectedText').value;
+ if(!s||!t.trim()){msg('Select a text area and enter replacement text.');return}
+ if(!s.deleted){msg('Pehle Delete Text dabayein. Purana text remove hone ke baad naya text Apply karein.');return}
+ const p=cur(),outputText=mapDigits(t,$('numberStyle').value),dir=$('textDirection').value,size=+$('fontSize').value||s.h*.8,font=$('fontFamily').value||'Arial',weight=$('fontWeight').value||'400',style=$('fontStyle').value||'normal',align=$('textAlign').value==='auto'?(s.anchor||'left'):$('textAlign').value,x=align==='right'?s.x+s.w:align==='center'?s.x+s.w/2:s.x,fontSpec=style+' '+weight+' '+size+'px "'+font+'"';
+ try{await document.fonts.load(fontSpec,outputText)}catch(_){}
+ // OpenCV may reset the backing canvas context; always reacquire it before painting.
+ p.ctx=p.c.getContext('2d',{willReadFrequently:true});
+ save();
+ const ctx=p.ctx;ctx.save();ctx.setTransform(1,0,0,1,0,0);ctx.globalAlpha=1;ctx.globalCompositeOperation='source-over';ctx.filter='none';ctx.shadowBlur=0;ctx.font=fontSpec;ctx.fillStyle=$('textColor').value||'#111111';ctx.direction=dir;ctx.textAlign=align;ctx.textBaseline='middle';
+ // Keep replacement ink inside the selected text field so adjacent text cannot be touched.
+ ctx.beginPath();ctx.rect(s.x,s.y,s.w,s.h);ctx.clip();
+ if(+$('borderWidth').value>0){ctx.lineWidth=+$('borderWidth').value;ctx.strokeStyle=$('borderColor').value;ctx.strokeText(outputText,x,s.y+s.h/2,Math.max(s.w*3,20))}
+ ctx.fillText(outputText,x,s.y+s.h/2,Math.max(s.w*3,20));ctx.restore();
+ p.words=p.words.filter((w,i)=>i!==s.i);S.sel=null;$('properties').hidden=true;redraw();hist();msg('Replacement applied. Original field anchor and surrounding image preserved.');
+}
 function exportImage(type){const p=cur(),a=document.createElement('a');a.download=p.name.replace(/\.[^.]+$/,'')+'-edited.'+(type==='image/jpeg'?'jpg':'png');a.href=p.c.toDataURL(type,.95);a.click()}
 async function exportPDF(){if(!window.jspdf)await script('https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js');const J=window.jspdf.jsPDF,p=S.pages[0],pdf=new J({orientation:p.c.width>p.c.height?'landscape':'portrait',unit:'px',format:[p.c.width,p.c.height],hotfixes:['px_scaling']});for(let i=0;i<S.pages.length;i++){const q=S.pages[i];if(i)pdf.addPage([q.c.width,q.c.height],q.c.width>q.c.height?'landscape':'portrait');pdf.addImage(q.c.toDataURL('image/jpeg',.96),'JPEG',0,0,q.c.width,q.c.height)}pdf.save('edited-image-document.pdf')}
 function print(){const w=window.open('','_blank');if(!w){msg('Allow pop-ups to print.');return}w.document.write('<html><body style="margin:0">'+S.pages.map(p=>'<img style="display:block;width:100%;page-break-after:always" src="'+p.c.toDataURL()+'">').join('')+'</body></html>');w.document.close();w.onload=()=>w.print()}
