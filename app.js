@@ -36,7 +36,7 @@ for(const row of rows){
  let group=[];
  const flush=()=>{if(!group.length)return;
   const boxes=group.map(v=>v.bbox),x=Math.min(...boxes.map(b=>b.x0)),y=Math.min(...boxes.map(b=>b.y0)),right=Math.max(...boxes.map(b=>b.x1)),bottom=Math.max(...boxes.map(b=>b.y1));
-  const ordered=group.slice().sort((a,b)=>a.bbox.x0-b.bbox.x0);
+  const ordered=group.slice().sort((a,b)=>raw.indexOf(a)-raw.indexOf(b));
   const text=ordered.map(v=>v.text.trim()).join(' ');
   regions.push({text,x,y,w:right-x,h:bottom-y});
   group=[];
