@@ -34,7 +34,7 @@ async function clean(r){
  if(!C||!C.Mat){msg('Background protection engine is not ready. Text was not removed; wait a moment and retry.');throw new Error('OpenCV not ready')}
  const clamp=(v,a,b)=>Math.max(a,Math.min(b,v));
  const x=clamp(Math.floor(r.x),0,p.c.width-1),y=clamp(Math.floor(r.y),0,p.c.height-1),w=clamp(Math.ceil(r.w),1,p.c.width-x),h=clamp(Math.ceil(r.h),1,p.c.height-y);
- let src,gray,bg,kernel,diff,mask,roi,dst;
+ let src,gray,bg,kernel,diff,mask,dst,grow,zone,roiGray,roiBg,m,d;
  try{
   src=C.imread(p.c);gray=new C.Mat();bg=new C.Mat();diff=new C.Mat();mask=C.Mat.zeros(src.rows,src.cols,C.CV_8UC1);dst=new C.Mat();
   C.cvtColor(src,gray,C.COLOR_RGBA2GRAY);
@@ -42,21 +42,24 @@ async function clean(r){
   kernel=C.getStructuringElement(C.MORPH_ELLIPSE,new C.Size(kw,kh));
   C.morphologyEx(gray,bg,C.MORPH_CLOSE,kernel);
   C.absdiff(bg,gray,diff);
-  const roiGray=gray.roi(new C.Rect(x,y,w,h)),roiBg=bg.roi(new C.Rect(x,y,w,h));
-  const m=mask.roi(new C.Rect(x,y,w,h)),d=diff.roi(new C.Rect(x,y,w,h));
-  C.threshold(d,m,20,255,C.THRESH_BINARY);
-  const grow=C.getStructuringElement(C.MORPH_ELLIPSE,new C.Size(3,3));
+  roiGray=gray.roi(new C.Rect(x,y,w,h));roiBg=bg.roi(new C.Rect(x,y,w,h));
+  m=mask.roi(new C.Rect(x,y,w,h));d=diff.roi(new C.Rect(x,y,w,h));
+  const border=C.Mat.zeros(h,w,C.CV_8UC1);C.rectangle(border,new C.Point(0,0),new C.Point(w-1,Math.min(2,h-1)),new C.Scalar(255),-1);C.rectangle(border,new C.Point(0,Math.max(0,h-3)),new C.Point(w-1,h-1),new C.Scalar(255),-1);C.rectangle(border,new C.Point(0,0),new C.Point(Math.min(2,w-1),h-1),new C.Scalar(255),-1);C.rectangle(border,new C.Point(Math.max(0,w-3),0),new C.Point(w-1,h-1),new C.Scalar(255),-1);
+  const edgeMean=C.mean(roiGray,border)[0],insideMean=C.mean(roiGray)[0];border.delete();
+  if(edgeMean>=insideMean)C.subtract(bg,gray,diff);else C.subtract(gray,bg,diff);
+  C.threshold(d,m,22,255,C.THRESH_BINARY);
+  grow=C.getStructuringElement(C.MORPH_ELLIPSE,new C.Size(3,3));
   C.dilate(mask,mask,grow);
-  const zone=C.Mat.zeros(src.rows,src.cols,C.CV_8UC1);
+  zone=C.Mat.zeros(src.rows,src.cols,C.CV_8UC1);
   C.rectangle(zone,new C.Point(x,y),new C.Point(x+w-1,y+h-1),new C.Scalar(255),-1);
   C.bitwise_and(mask,zone,mask);
   const count=C.countNonZero(mask);
   if(count<2||count>w*h*.45)throw new Error('Text mask confidence too low; no pixels changed');
   C.inpaint(src,mask,dst,3,C.INPAINT_TELEA);
   C.imshow(p.c,dst);
-  roiGray.delete();roiBg.delete();m.delete();d.delete();zone.delete();grow.delete();
+  roiGray.delete();roiBg.delete();m.delete();d.delete();
  }catch(e){throw e}
- finally{[src,gray,bg,kernel,diff,mask,dst].forEach(v=>{if(v&&!v.isDeleted())v.delete()})}
+ finally{[src,gray,bg,kernel,diff,mask,dst,grow,zone,roiGray,roiBg,m,d].forEach(v=>{try{if(v)v.delete()}catch(_){}})}
 }
 async function apply(){const s=S.sel,t=$('selectedText').value;if(!s||!t.trim()){msg('Select a text area and enter replacement text.');return}save();try{await clean(s)}catch(e){msg('Safe cleanup stopped: '+(e.message||e)+'. Original background has been left unchanged.');return}const p=cur(),dir=$('textDirection').value,size=+$('fontSize').value||s.h*.8,font=$('fontFamily').value||'Arial',align=$('textAlign').value==='auto'?(s.anchor||'left'):$('textAlign').value,x=align==='right'?s.x+s.w:align==='center'?s.x+s.w/2:s.x;p.ctx.save();p.ctx.font=$('fontStyle').value+' '+$('fontWeight').value+' '+size+'px "'+font+'"';p.ctx.fillStyle=$('textColor').value;p.ctx.direction=dir;p.ctx.textAlign=align;p.ctx.textBaseline='middle';if(+$('borderWidth').value>0){p.ctx.lineWidth=+$('borderWidth').value;p.ctx.strokeStyle=$('borderColor').value;p.ctx.strokeText(t,x,s.y+s.h/2,Math.max(s.w*3,20))}p.ctx.fillText(t,x,s.y+s.h/2,Math.max(s.w*3,20));p.ctx.restore();p.words=p.words.filter((w,i)=>i!==s.i);S.sel=null;$('properties').hidden=true;redraw();hist();msg('Replacement applied. Original field anchor and image dimensions preserved.')}
 function exportImage(type){const p=cur(),a=document.createElement('a');a.download=p.name.replace(/\.[^.]+$/,'')+'-edited.'+(type==='image/jpeg'?'jpg':'png');a.href=p.c.toDataURL(type,.95);a.click()}
