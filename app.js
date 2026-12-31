@@ -35,7 +35,7 @@ async function clean(r){
  if(!C||!C.Mat){msg('Background protection engine could not start. Text was not removed; original background is safe.');throw new Error('OpenCV not ready')}
  const clamp=(v,a,b)=>Math.max(a,Math.min(b,v));
  const x=clamp(Math.floor(r.x),0,p.c.width-1),y=clamp(Math.floor(r.y),0,p.c.height-1),w=clamp(Math.ceil(r.w),1,p.c.width-x),h=clamp(Math.ceil(r.h),1,p.c.height-y);
- let src,gray,bg,kernel,diff,mask,dst,grow,zone,roiGray,roiBg,m,d;
+ let src,srcRgb,gray,bg,kernel,diff,mask,dst,dstRgb,grow,zone,roiGray,roiBg,m,d;
  try{
   src=C.imread(p.c);gray=new C.Mat();bg=new C.Mat();diff=new C.Mat();mask=C.Mat.zeros(src.rows,src.cols,C.CV_8UC1);dst=new C.Mat();
   C.cvtColor(src,gray,C.COLOR_RGBA2GRAY);
@@ -56,11 +56,13 @@ async function clean(r){
   C.bitwise_and(mask,zone,mask);
   const count=C.countNonZero(mask);
   if(count<2||count>w*h*.45)throw new Error('Text mask confidence too low; no pixels changed');
-  C.inpaint(src,mask,dst,3,C.INPAINT_TELEA);
+  C.cvtColor(src,srcRgb=new C.Mat(),C.COLOR_RGBA2RGB);
+  C.inpaint(srcRgb,mask,dstRgb=new C.Mat(),3,C.INPAINT_TELEA);
+  C.cvtColor(dstRgb,dst,C.COLOR_RGB2RGBA);
   C.imshow(p.c,dst);
   roiGray.delete();roiBg.delete();m.delete();d.delete();
  }catch(e){throw e}
- finally{[src,gray,bg,kernel,diff,mask,dst,grow,zone,roiGray,roiBg,m,d].forEach(v=>{try{if(v)v.delete()}catch(_){}})}
+ finally{[src,srcRgb,gray,bg,kernel,diff,mask,dst,dstRgb,grow,zone,roiGray,roiBg,m,d].forEach(v=>{try{if(v)v.delete()}catch(_){}})}
 }
 async function apply(){const s=S.sel,t=$('selectedText').value;if(!s||!t.trim()){msg('Select a text area and enter replacement text.');return}save();try{await clean(s)}catch(e){msg('Safe cleanup stopped: '+(e.message||e)+'. Original background has been left unchanged.');return}const p=cur(),dir=$('textDirection').value,size=+$('fontSize').value||s.h*.8,font=$('fontFamily').value||'Arial',align=$('textAlign').value==='auto'?(s.anchor||'left'):$('textAlign').value,x=align==='right'?s.x+s.w:align==='center'?s.x+s.w/2:s.x;p.ctx.save();p.ctx.font=$('fontStyle').value+' '+$('fontWeight').value+' '+size+'px "'+font+'"';p.ctx.fillStyle=$('textColor').value;p.ctx.direction=dir;p.ctx.textAlign=align;p.ctx.textBaseline='middle';if(+$('borderWidth').value>0){p.ctx.lineWidth=+$('borderWidth').value;p.ctx.strokeStyle=$('borderColor').value;p.ctx.strokeText(t,x,s.y+s.h/2,Math.max(s.w*3,20))}p.ctx.fillText(t,x,s.y+s.h/2,Math.max(s.w*3,20));p.ctx.restore();p.words=p.words.filter((w,i)=>i!==s.i);S.sel=null;$('properties').hidden=true;redraw();hist();msg('Replacement applied. Original field anchor and image dimensions preserved.')}
 function exportImage(type){const p=cur(),a=document.createElement('a');a.download=p.name.replace(/\.[^.]+$/,'')+'-edited.'+(type==='image/jpeg'?'jpg':'png');a.href=p.c.toDataURL(type,.95);a.click()}
