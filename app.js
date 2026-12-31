@@ -225,7 +225,7 @@ async function clean(r){
    const q=(yy*w+xx)*4;mi.data[q]=mi.data[q+1]=mi.data[q+2]=255;mi.data[q+3]=255;marked++;
   }
   if(marked<3||marked>w*h*.22)throw new Error("Text mask confidence is low; image was not changed.");
-  mc.putImageData(mi,0,0);
+  mc.putImageData(mi,x,y);
   let srcRGBA=null,srcRGB=null,maskRGBA=null,maskGray=null,maskBinary=null,dstRGB=null,dstRGBA=null;
   try{
    srcRGBA=C.imread(p.c);srcRGB=new C.Mat();maskRGBA=C.imread(maskCanvas);maskGray=new C.Mat();maskBinary=new C.Mat();dstRGB=new C.Mat();dstRGBA=new C.Mat();
