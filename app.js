@@ -1,7 +1,7 @@
 (()=>{
 'use strict';
 const $=id=>document.getElementById(id),S={pages:[],i:0,z:1,rot:0,mode:'select',sel:null,box:null};
-const cv=$('imageCanvas'),cx=cv.getContext('2d',{willReadFrequently:true}),layer=$('selectionLayer');
+const cv=$('imageCanvas'),cx=cv.getContext('2d',{willReadFrequently:true}),layer=$('selectionLayer'),boxLayer=$('boxSelectLayer'),boxControls=$('boxControls');
 const fonts={en:['Arial','Roboto','Inter','Times New Roman','Georgia','Courier New'],ar:['Noto Naskh Arabic','Noto Kufi Arabic','Amiri','Cairo','Tajawal','Almarai'],ur:['Noto Nastaliq Urdu','Gulzar','Noto Naskh Arabic','Lateef','Amiri']};
 const rtl=/[\u0590-\u08ff\ufb1d-\ufeff]/;
 const cur=()=>S.pages[S.i],msg=t=>$('status').textContent=t;
@@ -12,7 +12,7 @@ function redraw(){
  cv.style.width=Math.round(cv.width*S.z)+'px';cv.style.height=Math.round(cv.height*S.z)+'px';$('stage').style.width=cv.style.width;$('stage').style.height=cv.style.height;
  $('pageLabel').textContent='Page '+(S.i+1)+' / '+S.pages.length;$('dimensions').textContent=p.c.width+' × '+p.c.height+' px';$('rotationLabel').textContent=((S.rot%360)+360)%360+'°';$('zoomLabel').textContent=Math.round(S.z*100)+'%';$('zoomRange').value=Math.round(S.z*100);
  $('prev').disabled=S.i===0;$('next').disabled=S.i===S.pages.length-1;$('empty').hidden=true;$('workspace').hidden=false;
- ['scan','manual','cropPage','replaceObject','movePageUp','movePageDown','fit','zoomOut','zoomIn','rotateL','rotateR','exportPng','exportJpg','exportPdf','print'].forEach(id=>$(id).disabled=false);renderBoxes()
+ ['scan','boxSelectBtn','cropPage','replaceObject','movePageUp','movePageDown','fit','zoomOut','zoomIn','rotateL','rotateR','exportPng','exportJpg','exportPdf','print'].forEach(id=>$(id).disabled=false);renderBoxes()
 }
 function renderBoxes(){layer.innerHTML='';layer.style.width=cv.style.width;layer.style.height=cv.style.height;if(S.sel&&S.sel.manual){const m=document.createElement('div');m.className='manual-box';Object.assign(m.style,{left:S.sel.x*S.z+'px',top:S.sel.y*S.z+'px',width:S.sel.w*S.z+'px',height:S.sel.h*S.z+'px'});layer.append(m)}if(S.box){const o=document.createElement('div');o.className='object-box';Object.assign(o.style,{left:S.box.x*S.z+'px',top:S.box.y*S.z+'px',width:S.box.w*S.z+'px',height:S.box.h*S.z+'px'});layer.append(o)}(cur()?.words||[]).forEach((w,i)=>{const b=document.createElement('button');b.className='word-box'+(S.sel&&S.sel.i===i?' selected':'');Object.assign(b.style,{left:w.x*S.z+'px',top:w.y*S.z+'px',width:Math.max(7,w.w*S.z)+'px',height:Math.max(8,w.h*S.z)+'px'});b.title=w.text;b.onclick=e=>{e.stopPropagation();chooseWord(i)};layer.append(b)})}
 function pages(){const r=$('pages');r.innerHTML='';S.pages.forEach((p,i)=>{const b=document.createElement('button');b.className='page-thumb'+(i===S.i?' active':'');const im=document.createElement('img');im.src=p.c.toDataURL('image/jpeg',.6);const t=document.createElement('span');t.textContent='Page '+(i+1);b.append(im,t);b.onclick=()=>{S.i=i;S.rot=0;S.sel=null;redraw();pages()};r.append(b)});$('pageCount').textContent=S.pages.length}
@@ -53,7 +53,70 @@ for(const row of rows){
 cur().words=regions;S.sel=null;renderBoxes();msg(cur().words.length?'OCR ne '+cur().words.length+' text regions detect kiye. Blue box par tap karein.':'OCR chala, lekin text nahi mila. Manual Box se khud select karein.')}catch(e){msg('OCR error: '+(e.message||e)+'. Internet connection ya language data check karein.')}finally{btn.disabled=false}}
 function script(src){return new Promise((ok,no)=>{const s=document.createElement('script');s.src=src;s.onload=ok;s.onerror=no;document.head.append(s)})}
 function point(e){const r=cv.getBoundingClientRect();return{x:(e.clientX-r.left)/S.z,y:(e.clientY-r.top)/S.z}}
-function mode(m){S.mode=m;cv.style.touchAction=m==='select'?'pan-x pan-y':'none';$('manual').classList.toggle('active',m==='manual');$('replaceObject').classList.toggle('active',m==='object');$('cropPage').classList.toggle('active',m==='crop');msg(m==='manual'?'Drag a box around text missed by OCR.':m==='object'?'Drag a box around the QR, barcode or photo.':m==='crop'?'Drag a rectangle to crop the current page.':'Select detected text regions.')}
+let boxMode=false,boxRect=null,boxNode=null,boxDrag=null,suppressBoxClick=false;
+function drawSelectionBox(){
+ if(!boxRect){if(boxNode)boxNode.remove();boxNode=null;return}
+ if(!boxNode){
+  boxNode=document.createElement('div');boxNode.className='box-selection-rect';boxLayer.appendChild(boxNode);
+  boxNode.addEventListener('pointerdown',e=>{
+   if(!boxMode||!boxRect)return;e.preventDefault();e.stopPropagation();
+   boxDrag={x:e.clientX,y:e.clientY,left:boxRect.left,top:boxRect.top,id:e.pointerId};
+   try{boxNode.setPointerCapture(e.pointerId)}catch(_){}
+  });
+  boxNode.addEventListener('pointermove',e=>{
+   if(!boxDrag||e.pointerId!==boxDrag.id)return;
+   const r=boxLayer.getBoundingClientRect();
+   boxRect.left=Math.max(0,Math.min(r.width-boxRect.width,boxDrag.left+e.clientX-boxDrag.x));
+   boxRect.top=Math.max(0,Math.min(r.height-boxRect.height,boxDrag.top+e.clientY-boxDrag.y));
+   drawSelectionBox();
+  });
+  const end=e=>{if(!boxDrag)return;boxDrag=null;suppressBoxClick=true;setTimeout(()=>suppressBoxClick=false,140);try{boxNode.releasePointerCapture(e.pointerId)}catch(_){}};
+  boxNode.addEventListener('pointerup',end);boxNode.addEventListener('pointercancel',end);
+ }
+ Object.assign(boxNode.style,{left:boxRect.left+'px',top:boxRect.top+'px',width:boxRect.width+'px',height:boxRect.height+'px'});
+}
+function setBoxMode(on){
+ boxMode=!!on;boxLayer.classList.toggle('active',boxMode);boxLayer.style.pointerEvents=boxMode?'auto':'none';
+ $('boxSelectBtn').classList.toggle('active',boxMode);$('boxSelectBtn').setAttribute('aria-pressed',String(boxMode));
+ boxControls.hidden=!boxMode;cv.style.touchAction='pan-x pan-y';
+ if(boxMode){boxRect=null;drawSelectionBox();msg('PDF Editor ki tarah: text ke qareeb tap karein, box move/adjust karein, phir Select Text dabayein.');}
+ else{boxDrag=null;msg('Box Select band hai. Image ko normal scroll/zoom kar sakte hain.');}
+}
+boxLayer.addEventListener('click',e=>{
+ if(!boxMode||suppressBoxClick||e.target.closest('.box-selection-rect'))return;
+ const r=boxLayer.getBoundingClientRect(),w=Math.min(r.width,Math.max(54,Math.min(92,r.width*.22))),h=Math.min(24,r.height);
+ boxRect={left:Math.max(0,Math.min(r.width-w,e.clientX-r.left-w/2)),top:Math.max(0,Math.min(r.height-h,e.clientY-r.top-h/2)),width:w,height:h};
+ drawSelectionBox();msg('Box place ho gaya. Finger se move karein ya arrows aur W/H controls se adjust karein.');
+});
+boxControls.addEventListener('click',e=>{
+ const b=e.target.closest('button[data-box-action]');if(!b)return;
+ if(!boxRect){msg('Pehle image par text ke qareeb tap karke box rakhein.');return}
+ const a=b.dataset.boxAction,step=e.shiftKey?20:6,r=boxLayer.getBoundingClientRect(),min=12;
+ if(a==='left')boxRect.left-=step;if(a==='right')boxRect.left+=step;
+ if(a==='up')boxRect.top-=step;if(a==='down')boxRect.top+=step;
+ if(a==='narrow')boxRect.width-=step;if(a==='wide')boxRect.width+=step;
+ if(a==='short')boxRect.height-=step;if(a==='tall')boxRect.height+=step;
+ boxRect.width=Math.max(min,Math.min(r.width-boxRect.left,boxRect.width));
+ boxRect.height=Math.max(min,Math.min(r.height-boxRect.top,boxRect.height));
+ boxRect.left=Math.max(0,Math.min(r.width-boxRect.width,boxRect.left));
+ boxRect.top=Math.max(0,Math.min(r.height-boxRect.height,boxRect.top));
+ drawSelectionBox();
+ if(a==='select'){
+  const x=boxRect.left/S.z,y=boxRect.top/S.z,w=boxRect.width/S.z,h=boxRect.height/S.z;
+  let hit=null,hitIndex=-1,best=0;
+  (cur()?.words||[]).forEach((word,i)=>{
+   const l=Math.max(x,word.x),t=Math.max(y,word.y),rr=Math.min(x+w,word.x+word.w),bb=Math.min(y+h,word.y+word.h),area=Math.max(0,rr-l)*Math.max(0,bb-t);
+   if(area>best){best=area;hit=word;hitIndex=i;}
+  });
+  const text=hit?.text||'',direction=rtl.test(text)?'rtl':'ltr';
+  const anchor=direction==='rtl'&&x+w/2>cur().c.width/2?'right':'left';
+  S.sel={x,y,w,h,text,i:hitIndex,manual:true,sourceDir:direction,anchor};
+  props(S.sel);renderBoxes();setBoxMode(false);msg(hit?'Text region selected. Replacement aur properties edit karein.':'Box selected. OCR text na mile to replacement text khud type karein.');
+ }
+});
+$('boxSelectBtn').addEventListener('click',()=>setBoxMode(!boxMode));
+
+function mode(m){if(boxMode)setBoxMode(false);S.mode=m;cv.style.touchAction=m==='select'?'pan-x pan-y':'none';$('replaceObject').classList.toggle('active',m==='object');$('cropPage').classList.toggle('active',m==='crop');msg(m==='manual'?'Drag a box around text missed by OCR.':m==='object'?'Drag a box around the QR, barcode or photo.':m==='crop'?'Drag a rectangle to crop the current page.':'Select detected text regions.')}
 cv.addEventListener('pointerdown',e=>{if(S.mode==='select')return;e.preventDefault();S.start=point(e);try{cv.setPointerCapture(e.pointerId)}catch(_){}});
 cv.addEventListener('pointerup',e=>{if(!S.start)return;const q=point(e),a=S.start;S.start=null;const r={x:Math.min(a.x,q.x),y:Math.min(a.y,q.y),w:Math.abs(q.x-a.x),h:Math.abs(q.y-a.y)};if(r.w<5||r.h<5){msg('Box bohat chhota hai — finger ko daba kar drag karein.');return}if(S.mode==='manual'){S.sel={...r,text:'',i:-1,manual:true,sourceDir:'ltr',anchor:'left'};props(S.sel);renderBoxes();msg('Manual box selected. Ab replacement text likhein.')}else if(S.mode==='object'){S.box=r;$('objectPanel').hidden=false;renderBoxes();msg('Object box selected. Choose image, QR or barcode replacement.')}else if(S.mode==='crop'){save();const n=document.createElement('canvas');n.width=Math.max(1,Math.round(r.w));n.height=Math.max(1,Math.round(r.h));n.getContext('2d').drawImage(cur().c,r.x,r.y,r.w,r.h,0,0,n.width,n.height);cur().c=n;cur().ctx=n.getContext('2d');cur().words=[];S.sel=null;mode('select');redraw();pages();hist();msg('Page cropped to the selected area.')}});
 cv.addEventListener('pointercancel',()=>{S.start=null;msg('Touch drag cancel hua — dobara box draw karein.')});
@@ -125,7 +188,7 @@ function objectImage(f){const r=S.box,u=URL.createObjectURL(f),im=new Image();im
 function qr(){if(!window.QRCode){msg('QR engine is loading; try again in a moment.');return}const v=$('qrText').value;if(!v||!S.box)return;QRCode.toCanvas(v,{width:512,errorCorrectionLevel:'H'},(e,c)=>{if(e){msg('QR generation failed.');return}save();const r=S.box,sc=Math.min(r.w/c.width,r.h/c.height),w=c.width*sc,h=c.height*sc;cur().ctx.fillStyle='#fff';cur().ctx.fillRect(r.x,r.y,r.w,r.h);cur().ctx.drawImage(c,r.x+(r.w-w)/2,r.y+(r.h-h)/2,w,h);S.box=null;S.box=null;redraw();$('objectPanel').hidden=true;hist()})}
 function barcode(){if(!window.JsBarcode){msg('Barcode engine is loading; try again in a moment.');return}if(!S.box)return;const c=document.createElement('canvas');JsBarcode(c,$('barcodeText').value,{format:'CODE128',margin:8});save();const r=S.box,sc=Math.min(r.w/c.width,r.h/c.height),w=c.width*sc,h=c.height*sc;cur().ctx.fillStyle='#fff';cur().ctx.fillRect(r.x,r.y,r.w,r.h);cur().ctx.drawImage(c,r.x+(r.w-w)/2,r.y+(r.h-h)/2,w,h);S.box=null;redraw();$('objectPanel').hidden=true;hist()}
 $('choose').onclick=$('emptyChoose').onclick=()=>$('fileInput').click();$('fileInput').onchange=e=>load(e.target.files);$('dropZone').ondragover=e=>e.preventDefault();$('dropZone').ondrop=e=>{e.preventDefault();load(e.dataTransfer.files)};
-$('scan').onclick=ocr;$('manual').onclick=()=>mode(S.mode==='manual'?'select':'manual');$('replaceObject').onclick=()=>mode(S.mode==='object'?'select':'object');$('cropPage').onclick=()=>mode(S.mode==='crop'?'select':'crop');$('movePageUp').onclick=()=>{if(S.i>0){const t=S.pages[S.i];S.pages[S.i]=S.pages[S.i-1];S.pages[S.i-1]=t;S.i--;pages();redraw()}};$('movePageDown').onclick=()=>{if(S.i<S.pages.length-1){const t=S.pages[S.i];S.pages[S.i]=S.pages[S.i+1];S.pages[S.i+1]=t;S.i++;pages();redraw()}};$('applyText').onclick=apply;$('cancelText').onclick=()=>{$('properties').hidden=true;S.sel=null;renderBoxes()};
+$('scan').onclick=ocr;$('replaceObject').onclick=()=>mode(S.mode==='object'?'select':'object');$('cropPage').onclick=()=>mode(S.mode==='crop'?'select':'crop');$('movePageUp').onclick=()=>{if(S.i>0){const t=S.pages[S.i];S.pages[S.i]=S.pages[S.i-1];S.pages[S.i-1]=t;S.i--;pages();redraw()}};$('movePageDown').onclick=()=>{if(S.i<S.pages.length-1){const t=S.pages[S.i];S.pages[S.i]=S.pages[S.i+1];S.pages[S.i+1]=t;S.i++;pages();redraw()}};$('applyText').onclick=apply;$('cancelText').onclick=()=>{$('properties').hidden=true;S.sel=null;renderBoxes()};
 $('zoomRange').oninput=e=>{S.z=+e.target.value/100;redraw()};$('zoomIn').onclick=()=>{S.z=Math.min(3,S.z+.1);redraw()};$('zoomOut').onclick=()=>{S.z=Math.max(.1,S.z-.1);redraw()};$('fit').onclick=()=>{S.z=Math.min(($('viewer').clientWidth-30)/cur().c.width,($('viewer').clientHeight-30)/cur().c.height,1);redraw()};
 function rotatePage(deg){const p=cur();if(!p)return;save();p.words=[];S.sel=null;const n=document.createElement('canvas'),sw=Math.abs(deg)===90;n.width=sw?p.c.height:p.c.width;n.height=sw?p.c.width:p.c.height;const nctx=n.getContext('2d');nctx.translate(n.width/2,n.height/2);nctx.rotate(deg*Math.PI/180);nctx.drawImage(p.c,-p.c.width/2,-p.c.height/2);p.c.width=n.width;p.c.height=n.height;p.ctx=p.c.getContext('2d');p.ctx.drawImage(n,0,0);S.rot=0;redraw();renderBoxes();hist()}$('rotateL').onclick=()=>rotatePage(-90);$('rotateR').onclick=()=>rotatePage(90);$('prev').onclick=()=>{if(S.i){S.i--;S.rot=0;redraw();pages()}};$('next').onclick=()=>{if(S.i<S.pages.length-1){S.i++;S.rot=0;redraw();pages()}};
 $('undo').onclick=()=>{const p=cur();if(!p?.undo.length)return;p.redo.push(p.c.toDataURL());restore(p.undo.pop())};$('redo').onclick=()=>{const p=cur();if(!p?.redo.length)return;p.undo.push(p.c.toDataURL());restore(p.redo.pop())};
