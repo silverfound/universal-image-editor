@@ -1,0 +1,93 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="theme-color" content="#101827">
+<title>Universal Image Editor</title>
+<style>
+:root{color-scheme:dark;--bg:#0b1220;--panel:#111c2e;--panel2:#17243a;--line:#263750;--text:#eaf1fb;--muted:#9aabc2;--accent:#65a8ff;--accent2:#8b7cff;--good:#50d6a0}
+*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--text);font:14px/1.45 Inter,ui-sans-serif,system-ui,-apple-system,Segoe UI,sans-serif}
+button,input{font:inherit}button{border:1px solid var(--line);background:#1a2940;color:var(--text);border-radius:9px;padding:9px 12px;cursor:pointer}button:hover{border-color:#5c8dc8;background:#203653}button:disabled{opacity:.4;cursor:not-allowed}
+.top{height:62px;border-bottom:1px solid var(--line);display:flex;align-items:center;justify-content:space-between;padding:0 20px;background:#0e1727;gap:12px}.brand{display:flex;align-items:center;gap:11px;font-weight:700;font-size:16px}.logo{width:30px;height:30px;border-radius:9px;background:linear-gradient(135deg,var(--accent),var(--accent2));display:grid;place-items:center;color:#07111f;font-weight:900}.top small{color:var(--muted);font-weight:400}.actions{display:flex;gap:8px;align-items:center}.primary{background:linear-gradient(135deg,#3988e8,#7568e9);border:0;font-weight:650}.workspace{height:calc(100vh - 62px);display:grid;grid-template-columns:220px minmax(0,1fr) 260px;min-height:500px}.side{background:var(--panel);padding:16px;border-right:1px solid var(--line);overflow:auto}.right{border-right:0;border-left:1px solid var(--line)}.section-title{font-size:11px;text-transform:uppercase;letter-spacing:.12em;color:#91a5c1;font-weight:700;margin:3px 0 13px}.drop{border:1px dashed #496386;border-radius:12px;padding:18px 10px;text-align:center;background:#14233a;color:var(--muted);margin-bottom:18px}.drop strong{display:block;color:var(--text);margin:7px 0 3px}.drop button{margin-top:10px}.pages{display:flex;flex-direction:column;gap:9px}.page{display:flex;gap:9px;align-items:center;padding:8px;border:1px solid transparent;border-radius:9px;cursor:pointer;color:var(--muted)}.page.active{background:#1c3150;border-color:#416da4;color:white}.thumb{width:44px;height:54px;background:#dce4ef;border-radius:4px;overflow:hidden;display:grid;place-items:center;color:#52647c;font-size:10px}.thumb img{width:100%;height:100%;object-fit:contain}.center{min-width:0;display:flex;flex-direction:column;background:#0c1524}.toolbar{height:54px;display:flex;align-items:center;gap:7px;padding:0 14px;border-bottom:1px solid var(--line);flex-wrap:wrap}.tool-label{color:var(--muted);font-size:12px;margin:0 4px}.stage{flex:1;min-height:0;overflow:auto;display:grid;place-items:center;padding:28px;background-color:#0b1422;background-image:radial-gradient(#25344a 1px,transparent 1px);background-size:18px 18px}.empty{max-width:420px;text-align:center;color:var(--muted);padding:30px}.empty .big{font-size:42px;margin-bottom:12px}.empty h2{color:var(--text);margin:0 0 8px;font-size:20px}.canvas-wrap{position:relative;box-shadow:0 12px 50px #0009;background:white;line-height:0}.canvas-wrap canvas{display:block;max-width:none}.status{height:34px;border-top:1px solid var(--line);display:flex;align-items:center;justify-content:space-between;padding:0 14px;color:var(--muted);font-size:12px}.field{margin-bottom:17px}.field label{display:block;color:var(--muted);font-size:12px;margin-bottom:7px}.field input[type=range]{width:100%;accent-color:var(--accent)}.field input[type=number]{width:100%;background:#0d1727;color:white;border:1px solid var(--line);border-radius:8px;padding:8px}.hint{font-size:12px;color:var(--muted);line-height:1.55}.pill{display:inline-block;border:1px solid #315c50;color:#8ee4bf;background:#102b27;padding:3px 8px;border-radius:99px;font-size:11px}.full{width:100%;margin:5px 0}.notice{border:1px solid #35445c;background:#142137;padding:10px;border-radius:9px;color:var(--muted);font-size:12px;margin-top:16px}
+@media(max-width:900px){.workspace{grid-template-columns:170px minmax(0,1fr)}.right{display:none}.side{padding:12px}.top{padding:0 12px}.top small{display:none}}
+@media(max-width:600px){.workspace{grid-template-columns:1fr;grid-template-rows:auto minmax(0,1fr)}.side{display:none}.top{height:auto;min-height:58px}.brand{font-size:14px}.actions button{padding:8px}.workspace{height:calc(100vh - 58px)}.toolbar{height:auto;min-height:52px;padding:8px;gap:5px}.toolbar button{padding:7px 9px}.stage{padding:12px}}
+</style>
+</head>
+<body>
+<header class="top">
+  <div class="brand"><div class="logo">U</div><div>Universal Image Editor <small> · Image-based document workspace</small></div></div>
+  <div class="actions"><span class="pill">Local preview</span><button id="exportBtn" class="primary" disabled>Export PNG</button></div>
+</header>
+<main class="workspace">
+  <aside class="side">
+    <div class="section-title">Document pages</div>
+    <div class="drop" id="dropZone"><div style="font-size:25px">▧</div><strong>Import image pages</strong><span>PNG, JPG, WEBP</span><br><button class="primary" id="chooseBtn">Choose images</button><input id="fileInput" type="file" accept="image/png,image/jpeg,image/webp" multiple hidden></div>
+    <div class="section-title">Pages <span id="pageCount">(0)</span></div>
+    <div class="pages" id="pages"><div class="hint">Your imported pages will appear here.</div></div>
+    <div class="notice">Your images stay in this browser session. This starter version does not upload documents to a server.</div>
+  </aside>
+  <section class="center">
+    <div class="toolbar">
+      <button id="fitBtn" disabled>Fit</button><button id="minusBtn" disabled>−</button><span id="zoomLabel" class="tool-label">100%</span><button id="plusBtn" disabled>+</button>
+      <span class="tool-label">|</span><button id="leftBtn" disabled>↶ Rotate</button><button id="rightBtn" disabled>↷ Rotate</button>
+      <span class="tool-label">|</span><button id="prevBtn" disabled>←</button><button id="nextBtn" disabled>→</button>
+    </div>
+    <div class="stage" id="stage">
+      <div class="empty" id="emptyState"><div class="big">▧</div><h2>Start with an image document</h2><p>Import one or more scanned pages to begin. This foundation is the first step toward OCR-assisted document editing.</p><button class="primary" id="emptyChoose">Import images</button></div>
+      <div class="canvas-wrap" id="canvasWrap" hidden><canvas id="pageCanvas"></canvas></div>
+    </div>
+    <div class="status"><span id="statusText">No document loaded</span><span id="dimensions">—</span></div>
+  </section>
+  <aside class="side right">
+    <div class="section-title">Page properties</div>
+    <div class="field"><label>Zoom</label><input id="zoomRange" type="range" min="10" max="200" value="100" disabled></div>
+    <div class="field"><label>Rotation</label><div id="rotationText">0°</div></div>
+    <div class="field"><label>Image dimensions</label><div id="sizeText" class="hint">No image selected</div></div>
+    <hr style="border:0;border-top:1px solid var(--line);margin:20px 0">
+    <div class="section-title">Editing roadmap</div>
+    <p class="hint">OCR text selection and replacement</p><p class="hint">Manual selection and background restoration</p><p class="hint">Arabic / Urdu text shaping and alignment</p><p class="hint">QR, barcode and photo replacement</p><p class="hint">Multi-page PDF export and print</p>
+    <div class="notice">These advanced tools are planned stages; they are not active in this initial foundation.</div>
+  </aside>
+</main>
+<script>
+(()=> {
+ const $=id=>document.getElementById(id);
+ const state={pages:[],active:0,zoom:1,rotation:0};
+ const canvas=$('pageCanvas'),ctx=canvas.getContext('2d');
+ const files=$('fileInput');
+ function current(){return state.pages[state.active]}
+ function enable(on){['fitBtn','minusBtn','plusBtn','leftBtn','rightBtn','prevBtn','nextBtn','exportBtn','zoomRange'].forEach(id=>$(id).disabled=!on)}
+ function draw(){
+  const p=current(); if(!p)return;
+  const swap=Math.abs(state.rotation%180)===90;
+  canvas.width=swap?p.img.height:p.img.width;canvas.height=swap?p.img.width:p.img.height;
+  ctx.save();ctx.translate(canvas.width/2,canvas.height/2);ctx.rotate(state.rotation*Math.PI/180);ctx.drawImage(p.img,-p.img.width/2,-p.img.height/2);ctx.restore();
+  canvas.style.width=Math.round(canvas.width*state.zoom)+'px';canvas.style.height=Math.round(canvas.height*state.zoom)+'px';
+  $('canvasWrap').hidden=false;$('emptyState').hidden=true;$('zoomLabel').textContent=Math.round(state.zoom*100)+'%';$('zoomRange').value=Math.round(state.zoom*100);
+  $('rotationText').textContent=((state.rotation%360)+360)%360+'°';$('sizeText').textContent=p.img.width+' × '+p.img.height+' px';$('dimensions').textContent=canvas.width+' × '+canvas.height+' px';$('statusText').textContent='Page '+(state.active+1)+' of '+state.pages.length+' · '+p.name;
+  $('prevBtn').disabled=state.active===0;$('nextBtn').disabled=state.active===state.pages.length-1;
+ }
+ function renderPages(){
+  $('pageCount').textContent='('+state.pages.length+')';$('pages').innerHTML='';
+  state.pages.forEach((p,i)=>{const el=document.createElement('div');el.className='page'+(i===state.active?' active':'');const thumb=document.createElement('div');thumb.className='thumb';const im=document.createElement('img');im.src=p.url;thumb.append(im);const label=document.createElement('div');label.textContent='Page '+(i+1);label.style.fontSize='12px';el.append(thumb,label);el.onclick=()=>{state.active=i;state.rotation=0;draw();renderPages()};$('pages').append(el)});
+ }
+ function addFiles(list){
+  const valid=[...list].filter(f=>/^image\/(png|jpeg|webp)$/.test(f.type));
+  valid.forEach(file=>{const url=URL.createObjectURL(file),img=new Image();img.onload=()=>{state.pages.push({name:file.name,url,img});if(state.pages.length===1){state.active=0;enable(true);fit()}renderPages();if(state.pages.length===1)draw()};img.src=url});
+ }
+ function fit(){const p=current();if(!p)return;const stage=$('stage');state.zoom=Math.min((stage.clientWidth-50)/p.img.width,(stage.clientHeight-50)/p.img.height,1);state.zoom=Math.max(.1,state.zoom);draw()}
+ $('chooseBtn').onclick=$('emptyChoose').onclick=()=>files.click();files.onchange=e=>addFiles(e.target.files);
+ $('dropZone').ondragover=e=>{e.preventDefault();$('dropZone').style.borderColor='var(--accent)'};
+ $('dropZone').ondragleave=()=>{$('dropZone').style.borderColor=''};
+ $('dropZone').ondrop=e=>{e.preventDefault();$('dropZone').style.borderColor='';addFiles(e.dataTransfer.files)};
+ $('plusBtn').onclick=()=>{state.zoom=Math.min(2,state.zoom+.1);draw()};$('minusBtn').onclick=()=>{state.zoom=Math.max(.1,state.zoom-.1);draw()};$('fitBtn').onclick=fit;
+ $('zoomRange').oninput=e=>{state.zoom=Number(e.target.value)/100;draw()};
+ $('leftBtn').onclick=()=>{state.rotation=(state.rotation+270)%360;draw()};$('rightBtn').onclick=()=>{state.rotation=(state.rotation+90)%360;draw()};
+ $('prevBtn').onclick=()=>{if(state.active>0){state.active--;state.rotation=0;draw();renderPages()}};
+ $('nextBtn').onclick=()=>{if(state.active<state.pages.length-1){state.active++;state.rotation=0;draw();renderPages()}};
+ $('exportBtn').onclick=()=>{const p=current();if(!p)return;const a=document.createElement('a');a.download=p.name.replace(/\.[^.]+$/,'')+'-edited.png';a.href=canvas.toDataURL('image/png');a.click()};
+ window.addEventListener('resize',()=>{if(current())fit()});
+})();
+</script>
+</body></html>
