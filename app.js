@@ -111,7 +111,7 @@ boxControls.addEventListener('click',e=>{
   const text=hit?.text||'',direction=rtl.test(text)?'rtl':'ltr';
   const anchor=direction==='rtl'&&x+w/2>cur().c.width/2?'right':'left';
   S.sel={x,y,w,h,text,i:hitIndex,manual:true,sourceDir:direction,anchor};
-  props(S.sel);renderBoxes();setBoxMode(false);msg(hit?'Text region selected. Replacement aur properties edit karein.':'Box selected. OCR text na mile to replacement text khud type karein.');
+  props(S.sel);renderBoxes();setBoxMode(false);boxRect=null;drawSelectionBox();msg(hit?'Text region selected. Replacement aur properties edit karein.':'Box selected. OCR text na mile to replacement text khud type karein.');
  }
 });
 $('boxSelectBtn').addEventListener('click',()=>setBoxMode(!boxMode));
