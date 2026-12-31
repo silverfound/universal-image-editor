@@ -185,60 +185,48 @@ async function waitForOpenCV(){
 async function clean(r){
  const p=cur();
  if(!await waitForOpenCV())throw new Error("OpenCV repair engine unavailable; original image left unchanged");
- const clamp=(v,a,b)=>Math.max(a,Math.min(b,v));
- const x=clamp(Math.floor(r.x),0,p.c.width-1),y=clamp(Math.floor(r.y),0,p.c.height-1);
- const right=clamp(Math.ceil(r.x+r.w),x+1,p.c.width),bottom=clamp(Math.ceil(r.y+r.h),y+1,p.c.height);
+ const x=Math.max(0,Math.floor(r.x)),y=Math.max(0,Math.floor(r.y));
+ const right=Math.min(p.c.width,Math.ceil(r.x+r.w)),bottom=Math.min(p.c.height,Math.ceil(r.y+r.h));
  const w=right-x,h=bottom-y;
- if(w<5||h<5)throw new Error("Selection is too small; original image left unchanged");
- // Work only inside the selected text crop. Never treat the whole rectangle as paint.
- const crop=document.createElement("canvas");crop.width=w;crop.height=h;
- crop.getContext("2d").drawImage(p.c,x,y,w,h,0,0,w,h);
- const C=window.cv;let rgba=null,gray=null,binary=null,labels=null,stats=null,centroids=null;
- const maskCanvas=document.createElement("canvas");maskCanvas.width=p.c.width;maskCanvas.height=p.c.height;
- const mc=maskCanvas.getContext("2d"),mi=mc.createImageData(w,h);
+ if(w<3||h<3)throw new Error("Selection is too small; original image left unchanged");
+ const pixels=p.ctx.getImageData(x,y,w,h).data,edge=[];
+ const lum=i=>.299*pixels[i]+.587*pixels[i+1]+.114*pixels[i+2];
+ for(let yy=0;yy<h;yy++)for(let xx=0;xx<w;xx++)if(xx<2||yy<2||xx>=w-2||yy>=h-2)edge.push(lum((yy*w+xx)*4));
+ if(!edge.length)throw new Error("Could not sample the local background; original image left unchanged");
+ edge.sort((a,b)=>a-b);
+ const background=edge[Math.floor(edge.length/2)],threshold=Math.max(48,Math.min(190,background-42));
+ const ink=new Uint8Array(w*h);let count=0;
+ for(let yy=0;yy<h;yy++)for(let xx=0;xx<w;xx++){const i=(yy*w+xx)*4;if(lum(i)<threshold){ink[yy*w+xx]=1;count++}}
+ if(!count)throw new Error("No removable text pixels detected; original image left unchanged");
+ const expanded=new Uint8Array(ink);
+ for(let yy=1;yy<h-1;yy++)for(let xx=1;xx<w-1;xx++){const q=yy*w+xx;if(!ink[q]&&(ink[q-1]||ink[q+1]||ink[q-w]||ink[q+w]))expanded[q]=1}
+ const mask=document.createElement("canvas");mask.width=p.c.width;mask.height=p.c.height;
+ const mc=mask.getContext("2d"),im=mc.createImageData(w,h);let marked=0;
+ for(let i=0;i<expanded.length;i++)if(expanded[i]){const q=i*4;im.data[q]=im.data[q+1]=im.data[q+2]=255;im.data[q+3]=255;marked++}
+ if(marked<3||marked>w*h*.65)throw new Error("Text mask confidence is low; original image left unchanged");
+ mc.putImageData(im,x,y);
+ const C=window.cv;let srcRGBA=null,srcRGB=null,maskRGBA=null,maskGray=null,maskBinary=null,dstRGB=null,dstRGBA=null;
  try{
-  rgba=C.imread(crop);gray=new C.Mat();binary=new C.Mat();labels=new C.Mat();stats=new C.Mat();centroids=new C.Mat();
-  C.cvtColor(rgba,gray,C.COLOR_RGBA2GRAY);
-  // Sample the crop perimeter; a local threshold follows the paper/card tone.
-  const edge=[];for(let yy=0;yy<h;yy++)for(let xx=0;xx<w;xx++)if(xx<2||yy<2||xx>=w-2||yy>=h-2)edge.push(gray.ucharPtr(yy,xx)[0]);
-  edge.sort((a,b)=>a-b);const bg=edge[Math.floor(edge.length/2)]??255;
-  const threshold=Math.max(35,Math.min(210,bg-38));
-  C.threshold(gray,binary,threshold,255,C.THRESH_BINARY_INV);
-  const count=C.connectedComponentsWithStats(binary,labels,stats,centroids,8,C.CV_32S);
-  const accepted=[];
-  for(let id=1;id<count;id++){
-   const xx=stats.intAt(id,C.CC_STAT_LEFT),yy=stats.intAt(id,C.CC_STAT_TOP);
-   const ww=stats.intAt(id,C.CC_STAT_WIDTH),hh=stats.intAt(id,C.CC_STAT_HEIGHT),area=stats.intAt(id,C.CC_STAT_AREA);
-   const touches=xx<=0||yy<=0||xx+ww>=w-1||yy+hh>=h-1;
-   const longRule=ww>=w*.62&&hh<=Math.max(3,h*.14);
-   const tallRule=hh>=h*.72&&ww<=Math.max(3,w*.12);
-   const huge=area>w*h*.28;
-   // Border strokes and large graphic blocks are deliberately excluded.
-   if(touches||longRule||tallRule||huge||ww<1||hh<2)continue;
-   accepted.push(id);
-  }
-  if(!accepted.length)throw new Error("Text-only pixels could not be separated safely from the border/design. Make a tighter box around the letters; image was not changed.");
-  const keep=new Set(accepted);
-  let marked=0;
-  for(let yy=0;yy<h;yy++)for(let xx=0;xx<w;xx++){
-   const id=labels.intAt(yy,xx);if(!keep.has(id))continue;
-   const q=(yy*w+xx)*4;mi.data[q]=mi.data[q+1]=mi.data[q+2]=255;mi.data[q+3]=255;marked++;
-  }
-  if(marked<3||marked>w*h*.22)throw new Error("Text mask confidence is low; image was not changed.");
-  mc.putImageData(mi,x,y);
-  let srcRGBA=null,srcRGB=null,maskRGBA=null,maskGray=null,maskBinary=null,dstRGB=null,dstRGBA=null;
-  try{
-   srcRGBA=C.imread(p.c);srcRGB=new C.Mat();maskRGBA=C.imread(maskCanvas);maskGray=new C.Mat();maskBinary=new C.Mat();dstRGB=new C.Mat();dstRGBA=new C.Mat();
-   C.cvtColor(srcRGBA,srcRGB,C.COLOR_RGBA2RGB);C.cvtColor(maskRGBA,maskGray,C.COLOR_RGBA2GRAY);
-   C.threshold(maskGray,maskBinary,10,255,C.THRESH_BINARY);
-   C.dilate(maskBinary,maskBinary,C.getStructuringElement(C.MORPH_ELLIPSE,new C.Size(3,3)));
-   C.inpaint(srcRGB,maskBinary,dstRGB,2,C.INPAINT_TELEA);
-   C.cvtColor(dstRGB,dstRGBA,C.COLOR_RGB2RGBA);C.imshow(p.c,dstRGBA);
-  }finally{[srcRGBA,srcRGB,maskRGBA,maskGray,maskBinary,dstRGB,dstRGBA].forEach(v=>{try{if(v)v.delete()}catch(_){}})}
- }catch(e){throw new Error((e.message||e)+" Original image left unchanged.");}
- finally{[rgba,gray,binary,labels,stats,centroids].forEach(v=>{try{if(v)v.delete()}catch(_){}})}
+  srcRGBA=C.imread(p.c);srcRGB=new C.Mat();maskRGBA=C.imread(mask);maskGray=new C.Mat();maskBinary=new C.Mat();dstRGB=new C.Mat();dstRGBA=new C.Mat();
+  C.cvtColor(srcRGBA,srcRGB,C.COLOR_RGBA2RGB);C.cvtColor(maskRGBA,maskGray,C.COLOR_RGBA2GRAY);
+  C.threshold(maskGray,maskBinary,10,255,C.THRESH_BINARY);
+  C.inpaint(srcRGB,maskBinary,dstRGB,1,C.INPAINT_TELEA);
+  C.cvtColor(dstRGB,dstRGBA,C.COLOR_RGB2RGBA);C.imshow(p.c,dstRGBA);
+ }finally{[srcRGBA,srcRGB,maskRGBA,maskGray,maskBinary,dstRGB,dstRGBA].forEach(v=>{try{if(v)v.delete()}catch(_){}})}
 }
-async function apply(){const s=S.sel,t=$('selectedText').value;if(!s||!t.trim()){msg('Select a text area and enter replacement text.');return}save();try{await clean(s)}catch(e){msg('Safe cleanup stopped: '+(e.message||e)+'. Original background has been left unchanged.');return}const outputText=mapDigits(t,$('numberStyle').value),p=cur(),dir=$('textDirection').value,size=+$('fontSize').value||s.h*.8,font=$('fontFamily').value||'Arial',align=$('textAlign').value==='auto'?(s.anchor||'left'):$('textAlign').value,x=align==='right'?s.x+s.w:align==='center'?s.x+s.w/2:s.x;p.ctx.save();p.ctx.font=$('fontStyle').value+' '+$('fontWeight').value+' '+size+'px "'+font+'"';p.ctx.fillStyle=$('textColor').value;p.ctx.direction=dir;p.ctx.textAlign=align;p.ctx.textBaseline='middle';if(+$('borderWidth').value>0){p.ctx.lineWidth=+$('borderWidth').value;p.ctx.strokeStyle=$('borderColor').value;p.ctx.strokeText(outputText,x,s.y+s.h/2,Math.max(s.w*3,20))}p.ctx.fillText(outputText,x,s.y+s.h/2,Math.max(s.w*3,20));p.ctx.restore();p.words=p.words.filter((w,i)=>i!==s.i);S.sel=null;$('properties').hidden=true;redraw();hist();msg('Replacement applied. Original field anchor and image dimensions preserved.')}
+async function deleteSelectedText(){
+ const s=S.sel;if(!s){msg('Pehle text select karein.');return}
+ if(s.deleted){msg('Selected text pehle hi delete ho chuka hai. Ab naya text Apply karein.');return}
+ const before=cur().c.toDataURL();
+ const b=$('deleteText');b.disabled=true;msg('Card Studio ke Clean Delete method se sirf selected text pixels remove ho rahe hain…');
+ try{
+  await clean(s);
+  const p=cur();p.undo.push(before);if(p.undo.length>40)p.undo.shift();p.redo=[];hist();
+  s.deleted=true;msg('Purana text delete ho gaya. Selection box wahi hai. Ab naya text likhein aur Apply New Text dabayein.');
+ }catch(e){msg('Delete nahi hua: '+(e.message||e)+'. Original image unchanged hai.')}
+ finally{b.disabled=false}
+}
+async function apply(){const s=S.sel,t=$('selectedText').value;if(!s||!t.trim()){msg('Select a text area and enter replacement text.');return}if(!s.deleted){msg('Pehle Delete Text dabayein. Purana text remove hone ke baad naya text Apply karein.');return}save();const outputText=mapDigits(t,$('numberStyle').value),p=cur(),dir=$('textDirection').value,size=+$('fontSize').value||s.h*.8,font=$('fontFamily').value||'Arial',align=$('textAlign').value==='auto'?(s.anchor||'left'):$('textAlign').value,x=align==='right'?s.x+s.w:align==='center'?s.x+s.w/2:s.x;p.ctx.save();p.ctx.font=$('fontStyle').value+' '+$('fontWeight').value+' '+size+'px "'+font+'"';p.ctx.fillStyle=$('textColor').value;p.ctx.direction=dir;p.ctx.textAlign=align;p.ctx.textBaseline='middle';if(+$('borderWidth').value>0){p.ctx.lineWidth=+$('borderWidth').value;p.ctx.strokeStyle=$('borderColor').value;p.ctx.strokeText(outputText,x,s.y+s.h/2,Math.max(s.w*3,20))}p.ctx.fillText(outputText,x,s.y+s.h/2,Math.max(s.w*3,20));p.ctx.restore();p.words=p.words.filter((w,i)=>i!==s.i);S.sel=null;$('properties').hidden=true;redraw();hist();msg('Replacement applied. Original field anchor and image dimensions preserved.')}
 function exportImage(type){const p=cur(),a=document.createElement('a');a.download=p.name.replace(/\.[^.]+$/,'')+'-edited.'+(type==='image/jpeg'?'jpg':'png');a.href=p.c.toDataURL(type,.95);a.click()}
 async function exportPDF(){if(!window.jspdf)await script('https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js');const J=window.jspdf.jsPDF,p=S.pages[0],pdf=new J({orientation:p.c.width>p.c.height?'landscape':'portrait',unit:'px',format:[p.c.width,p.c.height],hotfixes:['px_scaling']});for(let i=0;i<S.pages.length;i++){const q=S.pages[i];if(i)pdf.addPage([q.c.width,q.c.height],q.c.width>q.c.height?'landscape':'portrait');pdf.addImage(q.c.toDataURL('image/jpeg',.96),'JPEG',0,0,q.c.width,q.c.height)}pdf.save('edited-image-document.pdf')}
 function print(){const w=window.open('','_blank');if(!w){msg('Allow pop-ups to print.');return}w.document.write('<html><body style="margin:0">'+S.pages.map(p=>'<img style="display:block;width:100%;page-break-after:always" src="'+p.c.toDataURL()+'">').join('')+'</body></html>');w.document.close();w.onload=()=>w.print()}
@@ -246,7 +234,7 @@ function objectImage(f){const r=S.box,u=URL.createObjectURL(f),im=new Image();im
 function qr(){if(!window.QRCode){msg('QR engine is loading; try again in a moment.');return}const v=$('qrText').value;if(!v||!S.box)return;QRCode.toCanvas(v,{width:512,errorCorrectionLevel:'H'},(e,c)=>{if(e){msg('QR generation failed.');return}save();const r=S.box,sc=Math.min(r.w/c.width,r.h/c.height),w=c.width*sc,h=c.height*sc;cur().ctx.fillStyle='#fff';cur().ctx.fillRect(r.x,r.y,r.w,r.h);cur().ctx.drawImage(c,r.x+(r.w-w)/2,r.y+(r.h-h)/2,w,h);S.box=null;S.box=null;redraw();$('objectPanel').hidden=true;hist()})}
 function barcode(){if(!window.JsBarcode){msg('Barcode engine is loading; try again in a moment.');return}if(!S.box)return;const c=document.createElement('canvas');JsBarcode(c,$('barcodeText').value,{format:'CODE128',margin:8});save();const r=S.box,sc=Math.min(r.w/c.width,r.h/c.height),w=c.width*sc,h=c.height*sc;cur().ctx.fillStyle='#fff';cur().ctx.fillRect(r.x,r.y,r.w,r.h);cur().ctx.drawImage(c,r.x+(r.w-w)/2,r.y+(r.h-h)/2,w,h);S.box=null;redraw();$('objectPanel').hidden=true;hist()}
 $('choose').onclick=$('emptyChoose').onclick=()=>$('fileInput').click();$('fileInput').onchange=e=>load(e.target.files);$('dropZone').ondragover=e=>e.preventDefault();$('dropZone').ondrop=e=>{e.preventDefault();load(e.dataTransfer.files)};
-$('scan').onclick=ocr;$('replaceObject').onclick=()=>mode(S.mode==='object'?'select':'object');$('cropPage').onclick=()=>mode(S.mode==='crop'?'select':'crop');$('movePageUp').onclick=()=>{if(S.i>0){const t=S.pages[S.i];S.pages[S.i]=S.pages[S.i-1];S.pages[S.i-1]=t;S.i--;pages();redraw()}};$('movePageDown').onclick=()=>{if(S.i<S.pages.length-1){const t=S.pages[S.i];S.pages[S.i]=S.pages[S.i+1];S.pages[S.i+1]=t;S.i++;pages();redraw()}};$('applyText').onclick=apply;$('cancelText').onclick=()=>{$('properties').hidden=true;S.sel=null;renderBoxes()};
+$('scan').onclick=ocr;$('replaceObject').onclick=()=>mode(S.mode==='object'?'select':'object');$('cropPage').onclick=()=>mode(S.mode==='crop'?'select':'crop');$('movePageUp').onclick=()=>{if(S.i>0){const t=S.pages[S.i];S.pages[S.i]=S.pages[S.i-1];S.pages[S.i-1]=t;S.i--;pages();redraw()}};$('movePageDown').onclick=()=>{if(S.i<S.pages.length-1){const t=S.pages[S.i];S.pages[S.i]=S.pages[S.i+1];S.pages[S.i+1]=t;S.i++;pages();redraw()}};$('deleteText').onclick=deleteSelectedText;$('applyText').onclick=apply;$('cancelText').onclick=()=>{$('properties').hidden=true;S.sel=null;renderBoxes()};
 $('zoomRange').oninput=e=>{S.z=+e.target.value/100;redraw()};$('zoomIn').onclick=()=>{S.z=Math.min(3,S.z+.1);redraw()};$('zoomOut').onclick=()=>{S.z=Math.max(.1,S.z-.1);redraw()};$('fit').onclick=()=>{S.z=Math.min(($('viewer').clientWidth-30)/cur().c.width,($('viewer').clientHeight-30)/cur().c.height,1);redraw()};
 function rotatePage(deg){const p=cur();if(!p)return;resetTextBox();save();p.words=[];S.sel=null;const n=document.createElement('canvas'),sw=Math.abs(deg)===90;n.width=sw?p.c.height:p.c.width;n.height=sw?p.c.width:p.c.height;const nctx=n.getContext('2d');nctx.translate(n.width/2,n.height/2);nctx.rotate(deg*Math.PI/180);nctx.drawImage(p.c,-p.c.width/2,-p.c.height/2);p.c.width=n.width;p.c.height=n.height;p.ctx=p.c.getContext('2d');p.ctx.drawImage(n,0,0);S.rot=0;redraw();renderBoxes();hist()}$('rotateL').onclick=()=>rotatePage(-90);$('rotateR').onclick=()=>rotatePage(90);$('prev').onclick=()=>{if(S.i){resetTextBox();S.i--;S.rot=0;redraw();pages()}};$('next').onclick=()=>{if(S.i<S.pages.length-1){resetTextBox();S.i++;S.rot=0;redraw();pages()}};
 $('undo').onclick=()=>{const p=cur();if(!p?.undo.length)return;p.redo.push(p.c.toDataURL());restore(p.undo.pop())};$('redo').onclick=()=>{const p=cur();if(!p?.redo.length)return;p.undo.push(p.c.toDataURL());restore(p.redo.pop())};
