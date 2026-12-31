@@ -32,37 +32,30 @@ function bg(r){const p=cur(),pad=4,x=Math.max(0,Math.floor(r.x-pad)),y=Math.max(
 async function clean(r){
  const p=cur();let C=window.cv;
  for(let i=0;i<150&&(!C||!C.Mat);i++){await new Promise(ok=>setTimeout(ok,100));C=window.cv}
- if(!C||!C.Mat){msg('Background protection engine could not start. Text was not removed; original background is safe.');throw new Error('OpenCV not ready')}
+ if(!C||!C.Mat)throw new Error('Background protection engine not ready');
  const clamp=(v,a,b)=>Math.max(a,Math.min(b,v));
- const x=clamp(Math.floor(r.x),0,p.c.width-1),y=clamp(Math.floor(r.y),0,p.c.height-1),w=clamp(Math.ceil(r.w),1,p.c.width-x),h=clamp(Math.ceil(r.h),1,p.c.height-y);
- let src,srcRgb,gray,bg,kernel,diff,mask,dst,dstRgb,grow,zone,roiGray,roiBg,m,d;
+ const x=clamp(Math.floor(r.x)-1,0,p.c.width-1),y=clamp(Math.floor(r.y)-1,0,p.c.height-1),w=clamp(Math.ceil(r.w)+2,1,p.c.width-x),h=clamp(Math.ceil(r.h)+2,1,p.c.height-y);
+ let src,srcRgb,gray,bg,colorDiff,diff,mask,dst,dstRgb,openKernel,grow,zone,roiGray,roiBg,m,d,dark;
  try{
-  src=C.imread(p.c);gray=new C.Mat();bg=new C.Mat();diff=new C.Mat();mask=C.Mat.zeros(src.rows,src.cols,C.CV_8UC1);dst=new C.Mat();
-  C.cvtColor(src,gray,C.COLOR_RGBA2GRAY);
-  const kw=clamp((Math.round(h*.9)|1),9,51),kh=clamp((Math.round(h*.75)|1),9,35);
-  kernel=C.getStructuringElement(C.MORPH_ELLIPSE,new C.Size(kw,kh));
-  C.morphologyEx(gray,bg,C.MORPH_CLOSE,kernel);
-  C.absdiff(bg,gray,diff);
-  roiGray=gray.roi(new C.Rect(x,y,w,h));roiBg=bg.roi(new C.Rect(x,y,w,h));
-  m=mask.roi(new C.Rect(x,y,w,h));d=diff.roi(new C.Rect(x,y,w,h));
-  const border=C.Mat.zeros(h,w,C.CV_8UC1);C.rectangle(border,new C.Point(0,0),new C.Point(w-1,Math.min(2,h-1)),new C.Scalar(255),-1);C.rectangle(border,new C.Point(0,Math.max(0,h-3)),new C.Point(w-1,h-1),new C.Scalar(255),-1);C.rectangle(border,new C.Point(0,0),new C.Point(Math.min(2,w-1),h-1),new C.Scalar(255),-1);C.rectangle(border,new C.Point(Math.max(0,w-3),0),new C.Point(w-1,h-1),new C.Scalar(255),-1);
-  const edgeMean=C.mean(roiGray,border)[0],insideMean=C.mean(roiGray)[0];border.delete();
-  if(edgeMean>=insideMean)C.subtract(bg,gray,diff);else C.subtract(gray,bg,diff);
-  C.threshold(d,m,22,255,C.THRESH_BINARY);
-  grow=C.getStructuringElement(C.MORPH_ELLIPSE,new C.Size(3,3));
-  C.dilate(mask,mask,grow);
+  src=C.imread(p.c);srcRgb=new C.Mat();C.cvtColor(src,srcRgb,C.COLOR_RGBA2RGB);
+  gray=new C.Mat();bg=new C.Mat();colorDiff=new C.Mat();diff=new C.Mat();mask=C.Mat.zeros(src.rows,src.cols,C.CV_8UC1);dst=new C.Mat();
+  C.cvtColor(srcRgb,gray,C.COLOR_RGB2GRAY);
+  C.medianBlur(srcRgb,bg,25);
+  C.absdiff(srcRgb,bg,colorDiff);C.cvtColor(colorDiff,diff,C.COLOR_RGB2GRAY);
+  C.threshold(diff,diff,45,255,C.THRESH_BINARY);
+  C.threshold(gray,gray,75,255,C.THRESH_BINARY_INV);
+  C.bitwise_and(diff,gray,mask);
+  openKernel=C.getStructuringElement(C.MORPH_RECT,new C.Size(2,2));
+  C.morphologyEx(mask,mask,C.MORPH_OPEN,openKernel);
+  grow=C.getStructuringElement(C.MORPH_ELLIPSE,new C.Size(3,3));C.dilate(mask,mask,grow);
   zone=C.Mat.zeros(src.rows,src.cols,C.CV_8UC1);
   C.rectangle(zone,new C.Point(x,y),new C.Point(x+w-1,y+h-1),new C.Scalar(255),-1);
   C.bitwise_and(mask,zone,mask);
   const count=C.countNonZero(mask);
-  if(count<2||count>w*h*.45)throw new Error('Text mask confidence too low; no pixels changed');
-  C.cvtColor(src,srcRgb=new C.Mat(),C.COLOR_RGBA2RGB);
+  if(count<2||count>w*h*.35)throw new Error('Text-only mask confidence too low; no pixels changed');
   C.inpaint(srcRgb,mask,dstRgb=new C.Mat(),3,C.INPAINT_TELEA);
-  C.cvtColor(dstRgb,dst,C.COLOR_RGB2RGBA);
-  C.imshow(p.c,dst);
-  roiGray.delete();roiBg.delete();m.delete();d.delete();
- }catch(e){throw e}
- finally{[src,srcRgb,gray,bg,kernel,diff,mask,dst,dstRgb,grow,zone,roiGray,roiBg,m,d].forEach(v=>{try{if(v)v.delete()}catch(_){}})}
+  C.cvtColor(dstRgb,dst,C.COLOR_RGB2RGBA);C.imshow(p.c,dst);
+ }finally{[src,srcRgb,gray,bg,colorDiff,diff,mask,dst,dstRgb,openKernel,grow,zone,roiGray,roiBg,m,d,dark].forEach(v=>{try{if(v)v.delete()}catch(_){}})}
 }
 async function apply(){const s=S.sel,t=$('selectedText').value;if(!s||!t.trim()){msg('Select a text area and enter replacement text.');return}save();try{await clean(s)}catch(e){msg('Safe cleanup stopped: '+(e.message||e)+'. Original background has been left unchanged.');return}const p=cur(),dir=$('textDirection').value,size=+$('fontSize').value||s.h*.8,font=$('fontFamily').value||'Arial',align=$('textAlign').value==='auto'?(s.anchor||'left'):$('textAlign').value,x=align==='right'?s.x+s.w:align==='center'?s.x+s.w/2:s.x;p.ctx.save();p.ctx.font=$('fontStyle').value+' '+$('fontWeight').value+' '+size+'px "'+font+'"';p.ctx.fillStyle=$('textColor').value;p.ctx.direction=dir;p.ctx.textAlign=align;p.ctx.textBaseline='middle';if(+$('borderWidth').value>0){p.ctx.lineWidth=+$('borderWidth').value;p.ctx.strokeStyle=$('borderColor').value;p.ctx.strokeText(t,x,s.y+s.h/2,Math.max(s.w*3,20))}p.ctx.fillText(t,x,s.y+s.h/2,Math.max(s.w*3,20));p.ctx.restore();p.words=p.words.filter((w,i)=>i!==s.i);S.sel=null;$('properties').hidden=true;redraw();hist();msg('Replacement applied. Original field anchor and image dimensions preserved.')}
 function exportImage(type){const p=cur(),a=document.createElement('a');a.download=p.name.replace(/\.[^.]+$/,'')+'-edited.'+(type==='image/jpeg'?'jpg':'png');a.href=p.c.toDataURL(type,.95);a.click()}
