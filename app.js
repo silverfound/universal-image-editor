@@ -57,12 +57,12 @@ async function estimateFont(w,l){
 }
 function props(w){const t=w.text||'',l=lang(t);fillFonts(l);$('textLanguage').value=l;$('fontFamily').value=fonts[l][0];$('selectedText').value=t;$('borderWidth').value='0';$('borderColor').value='#111111';$('fontSize').value=Math.max(8,Math.round(w.h*.8));$('textColor').value=ink(w);$('textDirection').value=rtl.test(t)?'rtl':'ltr';$('textAlign').value=w.anchor||'auto';$('detectedFont').textContent='Matching available fonts…';$('detectedFontName').textContent='Image pixels only — no embedded font ID';$('detectedWeight').textContent='Visual estimate pending';$('detectedStyle').textContent='Visual estimate pending';$('detectedSize').textContent=$('fontSize').value+' px (estimated)';$('detectedFontData').textContent='Raster image has no original font metadata';$('detectedColor').textContent=$('textColor').value;$('detectedDirection').textContent=$('textDirection').value.toUpperCase();$('properties').hidden=false;estimateFont(w,l).catch(()=>{$('detectedFont').textContent='No reliable visual match; choose a font manually'})}
 $('textLanguage').addEventListener('change',e=>{fillFonts(e.target.value);});
-function chooseWord(i){const w=cur().words[i],pad=4,x=Math.max(0,w.x-pad),y=Math.max(0,w.y-pad),right=Math.min(cur().c.width,w.x+w.w+pad),bottom=Math.min(cur().c.height,w.y+w.h+pad);S.sel={...w,x,y,w:right-x,h:bottom-y,i,manual:false,sourceDir:rtl.test(w.text)?'rtl':'ltr',anchor:(rtl.test(w.text)&&w.x+w.w/2>cur().c.width/2)?'right':'left'};props(w);renderBoxes();msg('Selected OCR text region. Change the text and properties, then apply replacement.')}
+function chooseWord(i){const w=cur().words[i],pad=2,x=Math.max(0,w.x-pad),y=Math.max(0,w.y-pad),right=Math.min(cur().c.width,w.x+w.w+pad),bottom=Math.min(cur().c.height,w.y+w.h+pad);S.sel={...w,x,y,w:right-x,h:bottom-y,i,manual:false,sourceDir:rtl.test(w.text)?'rtl':'ltr',anchor:(rtl.test(w.text)&&w.x+w.w/2>cur().c.width/2)?'right':'left'};props(w);renderBoxes();msg('Selected OCR text region. Change the text and properties, then apply replacement.')}
 async function ocr(){if(!cur())return;const btn=$('scan');btn.disabled=true;msg('OCR engine load ho raha hai…');try{if(!window.Tesseract)await script('https://cdn.jsdelivr.net/npm/tesseract.js@5/dist/tesseract.min.js');if(!window.Tesseract||typeof Tesseract.recognize!=='function')throw new Error('Tesseract library load hui lekin recognize function nahi mila');const r=await Tesseract.recognize(cur().c,'eng+ara+urd',{logger:m=>{if(m.status)msg('OCR: '+m.status+(m.progress?' '+Math.round(m.progress*100)+'%':''))}});const raw=(r.data.words||[]).filter(w=>w.text&&w.text.trim()&&(w.confidence==null||w.confidence>20)&&w.bbox);
 const rows=[];
 for(const w of raw){
  const b=w.bbox,cy=(b.y0+b.y1)/2,h=Math.max(1,b.y1-b.y0);
- let row=rows.find(q=>Math.abs(q.cy-cy)<=Math.max(q.h,h)*.55);
+ let row=rows.find(q=>Math.abs(q.cy-cy)<=Math.max(q.h,h)*.38);
  if(!row){row={cy,h,items:[]};rows.push(row)}
  row.items.push(w);row.cy=row.items.reduce((s,v)=>s+(v.bbox.y0+v.bbox.y1)/2,0)/row.items.length;row.h=Math.max(row.h,h);
 }
@@ -188,31 +188,57 @@ async function clean(r){
  const x=Math.max(0,Math.floor(r.x)),y=Math.max(0,Math.floor(r.y));
  const right=Math.min(p.c.width,Math.ceil(r.x+r.w)),bottom=Math.min(p.c.height,Math.ceil(r.y+r.h));
  const w=right-x,h=bottom-y;
- if(w<3||h<3)throw new Error("Selection is too small; original image left unchanged");
+ if(w<5||h<5)throw new Error("Selection is too small; original image left unchanged");
  const pixels=p.ctx.getImageData(x,y,w,h).data,edge=[];
  const lum=i=>.299*pixels[i]+.587*pixels[i+1]+.114*pixels[i+2];
- for(let yy=0;yy<h;yy++)for(let xx=0;xx<w;xx++)if(xx<2||yy<2||xx>=w-2||yy>=h-2)edge.push(lum((yy*w+xx)*4));
- if(!edge.length)throw new Error("Could not sample the local background; original image left unchanged");
+ for(let yy=0;yy<h;yy++)for(let xx=0;xx<w;xx++){
+  if(xx<2||yy<2||xx>=w-2||yy>=h-2)edge.push(lum((yy*w+xx)*4));
+ }
+ if(edge.length<4)throw new Error("Could not sample the local background; original image left unchanged");
  edge.sort((a,b)=>a-b);
- const background=edge[Math.floor(edge.length/2)],threshold=Math.max(48,Math.min(190,background-42));
+ const background=edge[Math.floor(edge.length/2)];
+ const threshold=Math.max(26,Math.min(72,background*.17));
  const ink=new Uint8Array(w*h);let count=0;
- for(let yy=0;yy<h;yy++)for(let xx=0;xx<w;xx++){const i=(yy*w+xx)*4;if(lum(i)<threshold){ink[yy*w+xx]=1;count++}}
- if(!count)throw new Error("No removable text pixels detected; original image left unchanged");
+ // Detect only pixels with strong contrast against the selection's own border.
+ // This avoids treating the whole selection as a white rectangle.
+ for(let yy=0;yy<h;yy++)for(let xx=0;xx<w;xx++){
+  const i=(yy*w+xx)*4,L=lum(i);
+  const isInk=background>=128?L<background-threshold:L>background+threshold;
+  if(isInk){ink[yy*w+xx]=1;count++}
+ }
+ if(count<3)throw new Error("Text pixels could not be separated confidently; original image left unchanged");
+ if(count>w*h*.42)throw new Error("Selection contains too much background or nearby content. Tighten the text box; original image left unchanged");
+ // Expand glyph edges slightly to remove anti-aliased fringes, without filling the whole box.
  const expanded=new Uint8Array(ink);
- for(let yy=1;yy<h-1;yy++)for(let xx=1;xx<w-1;xx++){const q=yy*w+xx;if(!ink[q]&&(ink[q-1]||ink[q+1]||ink[q-w]||ink[q+w]))expanded[q]=1}
- const mask=document.createElement("canvas");mask.width=p.c.width;mask.height=p.c.height;
- const mc=mask.getContext("2d"),im=mc.createImageData(w,h);let marked=0;
- for(let i=0;i<expanded.length;i++)if(expanded[i]){const q=i*4;im.data[q]=im.data[q+1]=im.data[q+2]=255;im.data[q+3]=255;marked++}
- if(marked<3||marked>w*h*.65)throw new Error("Text mask confidence is low; original image left unchanged");
+ for(let yy=1;yy<h-1;yy++)for(let xx=1;xx<w-1;xx++){
+  const q=yy*w+xx;
+  if(ink[q])continue;
+  if(ink[q-1]||ink[q+1]||ink[q-w]||ink[q+w]||
+     ink[q-w-1]||ink[q-w+1]||ink[q+w-1]||ink[q+w+1])expanded[q]=1;
+ }
+ const mask=document.createElement('canvas');mask.width=p.c.width;mask.height=p.c.height;
+ const mc=mask.getContext('2d');
+ // Make the entire mask explicitly black/opaque; only detected glyph pixels become white.
+ mc.fillStyle='#000';mc.fillRect(0,0,mask.width,mask.height);
+ const im=mc.createImageData(w,h);let marked=0;
+ for(let i=0;i<expanded.length;i++)if(expanded[i]){
+  const q=i*4;im.data[q]=im.data[q+1]=im.data[q+2]=255;im.data[q+3]=255;marked++;
+ }
+ if(marked<3||marked>w*h*.5)throw new Error("Text mask confidence is low; original image left unchanged");
  mc.putImageData(im,x,y);
  const C=window.cv;let srcRGBA=null,srcRGB=null,maskRGBA=null,maskGray=null,maskBinary=null,dstRGB=null,dstRGBA=null;
  try{
   srcRGBA=C.imread(p.c);srcRGB=new C.Mat();maskRGBA=C.imread(mask);maskGray=new C.Mat();maskBinary=new C.Mat();dstRGB=new C.Mat();dstRGBA=new C.Mat();
-  C.cvtColor(srcRGBA,srcRGB,C.COLOR_RGBA2RGB);C.cvtColor(maskRGBA,maskGray,C.COLOR_RGBA2GRAY);
+  C.cvtColor(srcRGBA,srcRGB,C.COLOR_RGBA2RGB);
+  C.cvtColor(maskRGBA,maskGray,C.COLOR_RGBA2GRAY);
   C.threshold(maskGray,maskBinary,10,255,C.THRESH_BINARY);
-  C.inpaint(srcRGB,maskBinary,dstRGB,1,C.INPAINT_TELEA);
-  C.cvtColor(dstRGB,dstRGBA,C.COLOR_RGB2RGBA);C.imshow(p.c,dstRGBA);
- }finally{[srcRGBA,srcRGB,maskRGBA,maskGray,maskBinary,dstRGB,dstRGBA].forEach(v=>{try{if(v)v.delete()}catch(_){}})}
+  // A larger inpaint radius reconstructs strokes more cleanly than the old 1px radius.
+  C.inpaint(srcRGB,maskBinary,dstRGB,3,C.INPAINT_TELEA);
+  C.cvtColor(dstRGB,dstRGBA,C.COLOR_RGB2RGBA);
+  C.imshow(p.c,dstRGBA);
+ }finally{
+  [srcRGBA,srcRGB,maskRGBA,maskGray,maskBinary,dstRGB,dstRGBA].forEach(v=>{try{if(v)v.delete()}catch(_){}});
+ }
 }
 async function deleteSelectedText(){
  const s=S.sel;if(!s){msg('Pehle text select karein.');return}
