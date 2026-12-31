@@ -30,8 +30,9 @@ cv.addEventListener('pointerdown',e=>{if(S.mode==='select')return;S.start=point(
 cv.addEventListener('pointerup',e=>{if(!S.start)return;const q=point(e),a=S.start;S.start=null;const r={x:Math.min(a.x,q.x),y:Math.min(a.y,q.y),w:Math.abs(q.x-a.x),h:Math.abs(q.y-a.y)};if(r.w<5||r.h<5)return;if(S.mode==='manual'){S.sel={...r,text:'',i:-1,manual:true,sourceDir:'ltr',anchor:'left'};props(S.sel);renderBoxes();msg('Manual text box selected. Enter replacement text.')}else if(S.mode==='object'){S.box=r;$('objectPanel').hidden=false;renderBoxes();msg('Object box selected. Choose image, QR or barcode replacement.')}else if(S.mode==='crop'){save();const n=document.createElement('canvas');n.width=Math.max(1,Math.round(r.w));n.height=Math.max(1,Math.round(r.h));n.getContext('2d').drawImage(cur().c,r.x,r.y,r.w,r.h,0,0,n.width,n.height);cur().c=n;cur().ctx=n.getContext('2d');cur().words=[];S.sel=null;mode('select');redraw();pages();hist();msg('Page cropped to the selected area.')}});
 function bg(r){const p=cur(),pad=4,x=Math.max(0,Math.floor(r.x-pad)),y=Math.max(0,Math.floor(r.y-pad)),w=Math.max(1,Math.min(p.c.width-x,Math.ceil(r.w+pad*2))),h=Math.max(1,Math.min(p.c.height-y,Math.ceil(r.h+pad*2))),d=p.ctx.getImageData(x,y,w,h).data,v=[[],[],[]];for(let yy=0;yy<h;yy++)for(let xx=0;xx<w;xx++){if(xx>pad&&xx<w-pad&&yy>pad&&yy<h-pad)continue;const k=(yy*w+xx)*4;for(let c=0;c<3;c++)v[c].push(d[k+c])}const med=a=>{a.sort((x,y)=>x-y);return a[Math.floor(a.length/2)]||255};return 'rgb('+v.map(med).join(',')+')'}
 async function clean(r){
- const p=cur(),C=window.cv;
- if(!C||!C.Mat){msg('Background protection engine is not ready. Text was not removed; wait a moment and retry.');throw new Error('OpenCV not ready')}
+ const p=cur();let C=window.cv;
+ for(let i=0;i<150&&(!C||!C.Mat);i++){await new Promise(ok=>setTimeout(ok,100));C=window.cv}
+ if(!C||!C.Mat){msg('Background protection engine could not start. Text was not removed; original background is safe.');throw new Error('OpenCV not ready')}
  const clamp=(v,a,b)=>Math.max(a,Math.min(b,v));
  const x=clamp(Math.floor(r.x),0,p.c.width-1),y=clamp(Math.floor(r.y),0,p.c.height-1),w=clamp(Math.ceil(r.w),1,p.c.width-x),h=clamp(Math.ceil(r.h),1,p.c.height-y);
  let src,gray,bg,kernel,diff,mask,dst,grow,zone,roiGray,roiBg,m,d;
