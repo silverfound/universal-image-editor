@@ -29,33 +29,64 @@ function mode(m){S.mode=m;$('manual').classList.toggle('active',m==='manual');$(
 cv.addEventListener('pointerdown',e=>{if(S.mode==='select')return;S.start=point(e);cv.setPointerCapture(e.pointerId)});
 cv.addEventListener('pointerup',e=>{if(!S.start)return;const q=point(e),a=S.start;S.start=null;const r={x:Math.min(a.x,q.x),y:Math.min(a.y,q.y),w:Math.abs(q.x-a.x),h:Math.abs(q.y-a.y)};if(r.w<5||r.h<5)return;if(S.mode==='manual'){S.sel={...r,text:'',i:-1,manual:true,sourceDir:'ltr',anchor:'left'};props(S.sel);renderBoxes();msg('Manual text box selected. Enter replacement text.')}else if(S.mode==='object'){S.box=r;$('objectPanel').hidden=false;renderBoxes();msg('Object box selected. Choose image, QR or barcode replacement.')}else if(S.mode==='crop'){save();const n=document.createElement('canvas');n.width=Math.max(1,Math.round(r.w));n.height=Math.max(1,Math.round(r.h));n.getContext('2d').drawImage(cur().c,r.x,r.y,r.w,r.h,0,0,n.width,n.height);cur().c=n;cur().ctx=n.getContext('2d');cur().words=[];S.sel=null;mode('select');redraw();pages();hist();msg('Page cropped to the selected area.')}});
 function bg(r){const p=cur(),pad=4,x=Math.max(0,Math.floor(r.x-pad)),y=Math.max(0,Math.floor(r.y-pad)),w=Math.max(1,Math.min(p.c.width-x,Math.ceil(r.w+pad*2))),h=Math.max(1,Math.min(p.c.height-y,Math.ceil(r.h+pad*2))),d=p.ctx.getImageData(x,y,w,h).data,v=[[],[],[]];for(let yy=0;yy<h;yy++)for(let xx=0;xx<w;xx++){if(xx>pad&&xx<w-pad&&yy>pad&&yy<h-pad)continue;const k=(yy*w+xx)*4;for(let c=0;c<3;c++)v[c].push(d[k+c])}const med=a=>{a.sort((x,y)=>x-y);return a[Math.floor(a.length/2)]||255};return 'rgb('+v.map(med).join(',')+')'}
+async function waitForOpenCV(){
+ const ready=()=>!!(window.cv&&cv.Mat&&cv.imread&&cv.inpaint&&cv.INPAINT_TELEA!==undefined);
+ if(ready())return true;
+ for(let i=0;i<150;i++){await new Promise(ok=>setTimeout(ok,100));if(ready())return true}
+ const sources=["https://cdn.jsdelivr.net/npm/@techstark/opencv-js@4.10.0-release.1/dist/opencv.js","https://docs.opencv.org/4.10.0/opencv.js"];
+ for(const src of sources){
+  const loaded=await new Promise(resolve=>{
+   let settled=false,poll=null,limit=null;
+   const finish=value=>{if(settled)return;settled=true;if(poll)clearInterval(poll);if(limit)clearTimeout(limit);resolve(value)};
+   const script=document.createElement("script");script.async=true;script.crossOrigin="anonymous";script.src=src;
+   script.onerror=()=>finish(false);
+   script.onload=()=>{if(ready()){finish(true);return}if(window.cv&&!ready()){const prior=window.cv.onRuntimeInitialized;window.cv.onRuntimeInitialized=()=>{try{if(typeof prior==="function")prior()}catch(_){}if(ready())finish(true)}}};
+   poll=setInterval(()=>{if(ready())finish(true)},100);
+   limit=setTimeout(()=>finish(ready()),15000);
+   document.head.append(script);
+  });
+  if(loaded||ready())return true;
+ }
+ return ready();
+}
 async function clean(r){
- const p=cur();let C=window.cv;
- for(let i=0;i<150&&(!C||!C.Mat);i++){await new Promise(ok=>setTimeout(ok,100));C=window.cv}
- if(!C||!C.Mat)throw new Error('Background protection engine not ready');
+ const p=cur();
+ if(!await waitForOpenCV())throw new Error("OpenCV repair engine unavailable; original image left unchanged");
  const clamp=(v,a,b)=>Math.max(a,Math.min(b,v));
- const x=clamp(Math.floor(r.x)-1,0,p.c.width-1),y=clamp(Math.floor(r.y)-1,0,p.c.height-1),w=clamp(Math.ceil(r.w)+2,1,p.c.width-x),h=clamp(Math.ceil(r.h)+2,1,p.c.height-y);
- let src,srcRgb,gray,bg,colorDiff,diff,mask,dst,dstRgb,openKernel,grow,zone,roiGray,roiBg,m,d,dark;
+ const x=clamp(Math.floor(r.x),0,p.c.width-1),y=clamp(Math.floor(r.y),0,p.c.height-1);
+ const right=clamp(Math.ceil(r.x+r.w),x+1,p.c.width),bottom=clamp(Math.ceil(r.y+r.h),y+1,p.c.height);
+ const w=right-x,h=bottom-y;
+ if(w<3||h<3)throw new Error("Selection is too small; original image left unchanged");
+ const pixels=p.ctx.getImageData(x,y,w,h).data,edge=[];
+ const lum=i=>.299*pixels[i]+.587*pixels[i+1]+.114*pixels[i+2];
+ for(let yy=0;yy<h;yy++)for(let xx=0;xx<w;xx++)if(xx<2||yy<2||xx>=w-2||yy>=h-2)edge.push(lum((yy*w+xx)*4));
+ if(!edge.length)throw new Error("Could not sample the selection background");
+ edge.sort((a,b)=>a-b);
+ const background=edge[Math.floor(edge.length/2)];
+ const threshold=Math.max(48,Math.min(190,background-42));
+ const ink=new Uint8Array(w*h);let count=0;
+ for(let yy=0;yy<h;yy++)for(let xx=0;xx<w;xx++){if(lum((yy*w+xx)*4)<threshold){ink[yy*w+xx]=1;count++}}
+ if(count<2||count>w*h*.4)throw new Error("Text mask confidence is too low; tighten the box around the text");
+ const expanded=new Uint8Array(ink);
+ for(let yy=1;yy<h-1;yy++)for(let xx=1;xx<w-1;xx++){const q=yy*w+xx;if(!ink[q]&&(ink[q-1]||ink[q+1]||ink[q-w]||ink[q+w]))expanded[q]=1}
+ const maskCanvas=document.createElement("canvas");maskCanvas.width=p.c.width;maskCanvas.height=p.c.height;
+ const mc=maskCanvas.getContext("2d"),image=mc.createImageData(w,h);
+ let marked=0;
+ for(let i=0;i<expanded.length;i++)if(expanded[i]){const q=i*4;image.data[q]=image.data[q+1]=image.data[q+2]=255;image.data[q+3]=255;marked++}
+ if(!marked)throw new Error("No reliable text pixels detected; original image left unchanged");
+ mc.putImageData(image,x,y);
+ let srcRGBA=null,srcRGB=null,maskRGBA=null,maskGray=null,maskBinary=null,dstRGB=null,dstRGBA=null;
  try{
-  src=C.imread(p.c);srcRgb=new C.Mat();C.cvtColor(src,srcRgb,C.COLOR_RGBA2RGB);
-  gray=new C.Mat();bg=new C.Mat();colorDiff=new C.Mat();diff=new C.Mat();mask=C.Mat.zeros(src.rows,src.cols,C.CV_8UC1);dst=new C.Mat();
-  C.cvtColor(srcRgb,gray,C.COLOR_RGB2GRAY);
-  C.medianBlur(srcRgb,bg,25);
-  C.absdiff(srcRgb,bg,colorDiff);C.cvtColor(colorDiff,diff,C.COLOR_RGB2GRAY);
-  C.threshold(diff,diff,45,255,C.THRESH_BINARY);
-  C.threshold(gray,gray,75,255,C.THRESH_BINARY_INV);
-  C.bitwise_and(diff,gray,mask);
-  openKernel=C.getStructuringElement(C.MORPH_RECT,new C.Size(2,2));
-  C.morphologyEx(mask,mask,C.MORPH_OPEN,openKernel);
-  grow=C.getStructuringElement(C.MORPH_ELLIPSE,new C.Size(3,3));C.dilate(mask,mask,grow);
-  zone=C.Mat.zeros(src.rows,src.cols,C.CV_8UC1);
-  C.rectangle(zone,new C.Point(x,y),new C.Point(x+w-1,y+h-1),new C.Scalar(255),-1);
-  C.bitwise_and(mask,zone,mask);
-  const count=C.countNonZero(mask);
-  if(count<2||count>w*h*.35)throw new Error('Text-only mask confidence too low; no pixels changed');
-  C.inpaint(srcRgb,mask,dstRgb=new C.Mat(),3,C.INPAINT_TELEA);
-  C.cvtColor(dstRgb,dst,C.COLOR_RGB2RGBA);C.imshow(p.c,dst);
- }finally{[src,srcRgb,gray,bg,colorDiff,diff,mask,dst,dstRgb,openKernel,grow,zone,roiGray,roiBg,m,d,dark].forEach(v=>{try{if(v)v.delete()}catch(_){}})}
+  const C=window.cv;
+  srcRGBA=C.imread(p.c);srcRGB=new C.Mat();maskRGBA=C.imread(maskCanvas);maskGray=new C.Mat();maskBinary=new C.Mat();dstRGB=new C.Mat();dstRGBA=new C.Mat();
+  C.cvtColor(srcRGBA,srcRGB,C.COLOR_RGBA2RGB);
+  C.cvtColor(maskRGBA,maskGray,C.COLOR_RGBA2GRAY);
+  C.threshold(maskGray,maskBinary,10,255,C.THRESH_BINARY);
+  C.inpaint(srcRGB,maskBinary,dstRGB,1,C.INPAINT_TELEA);
+  C.cvtColor(dstRGB,dstRGBA,C.COLOR_RGB2RGBA);
+  C.imshow(p.c,dstRGBA);
+ }catch(e){throw new Error("Repair failed safely: "+(e.message||e))}
+ finally{[srcRGBA,srcRGB,maskRGBA,maskGray,maskBinary,dstRGB,dstRGBA].forEach(v=>{try{if(v)v.delete()}catch(_){}})}
 }
 async function apply(){const s=S.sel,t=$('selectedText').value;if(!s||!t.trim()){msg('Select a text area and enter replacement text.');return}save();try{await clean(s)}catch(e){msg('Safe cleanup stopped: '+(e.message||e)+'. Original background has been left unchanged.');return}const p=cur(),dir=$('textDirection').value,size=+$('fontSize').value||s.h*.8,font=$('fontFamily').value||'Arial',align=$('textAlign').value==='auto'?(s.anchor||'left'):$('textAlign').value,x=align==='right'?s.x+s.w:align==='center'?s.x+s.w/2:s.x;p.ctx.save();p.ctx.font=$('fontStyle').value+' '+$('fontWeight').value+' '+size+'px "'+font+'"';p.ctx.fillStyle=$('textColor').value;p.ctx.direction=dir;p.ctx.textAlign=align;p.ctx.textBaseline='middle';if(+$('borderWidth').value>0){p.ctx.lineWidth=+$('borderWidth').value;p.ctx.strokeStyle=$('borderColor').value;p.ctx.strokeText(t,x,s.y+s.h/2,Math.max(s.w*3,20))}p.ctx.fillText(t,x,s.y+s.h/2,Math.max(s.w*3,20));p.ctx.restore();p.words=p.words.filter((w,i)=>i!==s.i);S.sel=null;$('properties').hidden=true;redraw();hist();msg('Replacement applied. Original field anchor and image dimensions preserved.')}
 function exportImage(type){const p=cur(),a=document.createElement('a');a.download=p.name.replace(/\.[^.]+$/,'')+'-edited.'+(type==='image/jpeg'?'jpg':'png');a.href=p.c.toDataURL(type,.95);a.click()}
